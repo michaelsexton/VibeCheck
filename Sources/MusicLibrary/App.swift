@@ -23,6 +23,7 @@ struct MusicLibraryApp: App {
             }
             CommandGroup(after: .sidebar) {
                 Toggle("Show Player", isOn: $showsPlayer).keyboardShortcut("p", modifiers: [.command, .option])
+                Button("Go to Current Song") { player.requestPage() }.keyboardShortcut("l")
             }
         }
         Settings { SettingsView().environment(library).environment(accounts) }
@@ -102,6 +103,10 @@ struct ContentView: View {
                 }
             }
             .onChange(of: section) { pages = [] }
+            .onChange(of: player.pageRequests) {
+                guard let id = player.track?.id, pages.last != .song(id) else { return }
+                pages.append(.song(id))
+            }
         }
         .toolbar {
             if player.track != nil {
@@ -198,11 +203,17 @@ private struct PlayerBar: View {
     var body: some View {
         if let track = player.track {
             HStack(spacing: 14) {
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title2).frame(width: 24)
+                HStack(spacing: 10) {
+                    Button { player.previous() } label: { Image(systemName: "backward.fill") }
+                        .help("Previous song, or back to the start").accessibilityLabel("Previous")
+                    Button { player.toggle() } label: {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title2).frame(width: 24)
+                    }
+                    .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+                    Button { player.next() } label: { Image(systemName: "forward.fill") }
+                        .disabled(!player.hasNext).help("Next song").accessibilityLabel("Next")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 VStack(alignment: .leading) {
                     Text(track.title).fontWeight(.medium)
                     Text(track.artist).font(.caption).foregroundStyle(.secondary)

@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import MusicCore
 import Observation
@@ -7,12 +8,16 @@ final class Player {
     private(set) var track: Track?
     private(set) var isPlaying = false
     var position = 0.0
+    /// Goes up each time the menu asks for the current song's page.
+    private(set) var pageRequests = 0
     /// The album being played through, if playback was started with Play Album.
     private(set) var albumID: Album.ID?
     /// Called once per song, after enough of it was heard to count as a play.
     @ObservationIgnored var onPlay: ((Track.ID) -> Void)?
     @ObservationIgnored private var heard = 0.0
-    private var upNext: ArraySlice<Track> = []
+    /// The songs that next and previous step through, as they were listed when playback started.
+    private var list: [Track] = []
+    private var index = 0
     private let player = AVPlayer()
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var failure: NSKeyValueObservation?
@@ -39,18 +44,46 @@ final class Player {
         heard += step
     }
 
-    /// Plays one song, then stops.
-    func play(_ track: Track) {
+    /// Plays one song, then stops. Next and previous go to its neighbors in `songs`.
+    func play(_ track: Track, in songs: [Track]) {
         albumID = nil
-        upNext = []
+        let place = songs.firstIndex { $0.id == track.id }
+        list = place == nil ? [track] : songs
+        index = place ?? 0
         start(track)
+    }
+
+    /// Plays or pauses a song from a list.
+    func toggle(_ track: Track, in songs: [Track]) {
+        self.track?.id == track.id ? toggle() : play(track, in: songs)
+    }
+
+    var hasNext: Bool { index + 1 < list.count }
+
+    func next() {
+        guard hasNext else { return }
+        index += 1
+        start(list[index])
+    }
+
+    /// Goes back to the start of the song, or to the song before if this one has only just begun.
+    func previous() {
+        guard track != nil else { return }
+        if position > 3 || index == 0 {
+            heard = 0
+            seek(to: 0)
+        } else {
+            index -= 1
+            start(list[index])
+        }
     }
 
     /// Plays an album's songs in order.
     func play(_ album: Album) {
         guard let first = album.tracks.first else { return }
         albumID = album.id
-        upNext = album.tracks.dropFirst()
+        list = album.tracks
+        index = 0
         start(first)
     }
 
@@ -73,8 +106,8 @@ final class Player {
     private func finished(_ item: ObjectIdentifier?) {
         // Ignore news about a song that has since been replaced.
         guard let current = player.currentItem, ObjectIdentifier(current) == item else { return }
-        if let next = upNext.popFirst() {
-            start(next)
+        if albumID != nil, hasNext {
+            next()
         } else {
             albumID = nil
             isPlaying = false
@@ -88,6 +121,10 @@ final class Player {
         guard track != nil else { return }
         isPlaying ? player.pause() : player.play()
         isPlaying.toggle()
+    }
+
+    func requestPage() {
+        if track == nil { NSSound.beep() } else { pageRequests += 1 }
     }
 
     func seek(to seconds: Double) {

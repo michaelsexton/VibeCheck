@@ -43,7 +43,7 @@ struct VibeDetail: View {
                 .contextMenu(forSelectionType: Track.ID.self) { ids in
                     if let id = ids.first, ids.count == 1, let track = library.track(id) {
                         Button("Show Song Info") { showSong(id) }
-                        Button("Play") { player.play(track) }
+                        Button("Play") { player.play(track, in: songs) }
                     }
                     if !ids.isEmpty {
                         if !ids.isSubset(of: vibe.examples) { Button("Add as Example") { library.add(ids, to: vibe.id) } }
@@ -62,11 +62,14 @@ struct VibeDetail: View {
         .navigationSubtitle("Vibe")
     }
 
+    /// Everything listed, in order.
+    private var songs: [Track] { vibe.examples.compactMap(library.track) + matches }
+
     private func row(_ track: Track, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             SongListRow(track: track, showArtist: true, preferTags: library.preferTags,
                         playing: player.track?.id == track.id && player.isPlaying) {
-                player.track?.id == track.id ? player.toggle() : player.play(track)
+                player.toggle(track, in: songs)
             }
             Button(action: action) { Image(systemName: symbol).font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help(label).accessibilityLabel("\(label): \(track.title)")

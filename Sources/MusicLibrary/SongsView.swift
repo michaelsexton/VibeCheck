@@ -53,7 +53,7 @@ extension SongsView {
         if let id = ids.first, ids.count == 1, let track = library.track(id) {
             items += [
                 ActionItem("Show Song Info") { showSong(id) },
-                ActionItem("Play") { player.play(track) },
+                ActionItem("Play") { player.play(track, in: library.visibleTracks) },
                 ActionItem("Find Similar Artists") { showArtist(ArtistName.normalize(track.primaryArtist)) },
                 .separator(),
             ]

@@ -17,7 +17,8 @@ Needs macOS 14 and the Xcode Command Line Tools; full Xcode is not required.
 | MusicBrainz  | Genres, band members, collections | None; sign in only for your collections           |
 | Last.fm      | Similar artists, your play counts | API key; sign in only for play counts             |
 
-Keys go in Settings > Accounts and are stored in the Keychain. When registering a MusicBrainz
+Keys go in Settings > Accounts and are stored in the Keychain, which is only read when you open that page;
+Last.fm and MusicBrainz collections stay disconnected until then. When registering a MusicBrainz
 application, use the callback URL `http://localhost:43117/musicbrainz`.
 
 ## Song page
@@ -27,7 +28,8 @@ same, the relative major/minor, or one step either way on the Camelot wheel. Sim
 how songs sound to CLAP (below) with ListenBrainz, Deezer and Last.fm suggestions.
 
 While a song is loaded, a player stays at the bottom of every view. Hide or show it with the toolbar
-button or ⌥⌘P; the music keeps playing.
+button or ⌥⌘P; the music keeps playing. ⌘L opens the page of the current song.
+Next and previous step through the list the song was played from.
 
 ## Idle work
 

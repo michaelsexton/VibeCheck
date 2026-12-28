@@ -8,19 +8,39 @@ final class AccountsModel {
     enum Service { case lastFM, musicBrainz }
 
     var credentials = Credentials()
+    /// What the keychain holds, or nil until Settings has asked for it.
+    private var stored: Credentials?
+    var isLoaded: Bool { stored != nil }
+    private(set) var isLoading = false
     private(set) var signingIn: Service?
     private(set) var playCounts: [String: Int] = [:]
     private(set) var collected: Set<String> = []
     var errorMessage: String?
     private var signInTask: Task<Void, Never>?
 
-    init() {
-        do { credentials = try Keychain.load() } catch { errorMessage = error.localizedDescription }
-        Task { await refreshLastFM(); await refreshMusicBrainz() }
+    /// Reads the keychain, which can make macOS ask for permission, so only the Accounts settings call this.
+    func load() async {
+        guard !isLoaded, !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        do {
+            // The permission prompt holds up whoever is reading.
+            let found = try await Task.detached { try Keychain.load() }.value
+            credentials = found
+            stored = found
+        } catch { errorMessage = error.localizedDescription }
+        isLoading = false
+        await refreshLastFM()
+        await refreshMusicBrainz()
     }
 
+    /// Does nothing unless there are changes, and never replaces credentials that couldn't be read.
     func save() {
-        do { try Keychain.save(credentials) } catch { errorMessage = error.localizedDescription }
+        guard isLoaded, credentials != stored else { return }
+        do {
+            try Keychain.save(credentials)
+            stored = credentials
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func signIn(_ service: Service) {

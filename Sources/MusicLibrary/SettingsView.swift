@@ -40,38 +40,50 @@ private struct AccountSettings: View {
     var body: some View {
         @Bindable var accounts = accounts
         Form {
-            Section {
-                TextField("API key", text: $accounts.credentials.lastFM.apiKey)
-                SecureField("Shared secret", text: $accounts.credentials.lastFM.secret)
-                AccountRow(service: .lastFM, username: accounts.credentials.lastFM.username,
-                           ready: !accounts.credentials.lastFM.apiKey.isEmpty && !accounts.credentials.lastFM.secret.isEmpty)
-            } header: { Text("Last.fm") } footer: {
-                VStack(alignment: .leading) {
-                    Text("The API key adds Last.fm’s similar artists. Signing in also shows how often you’ve played each one.")
-                    Link("Get a free API key", destination: URL(string: "https://www.last.fm/api/account/create")!)
+            if accounts.isLoaded {
+                Section {
+                    TextField("API key", text: $accounts.credentials.lastFM.apiKey)
+                    SecureField("Shared secret", text: $accounts.credentials.lastFM.secret)
+                    AccountRow(service: .lastFM, username: accounts.credentials.lastFM.username,
+                               ready: !accounts.credentials.lastFM.apiKey.isEmpty && !accounts.credentials.lastFM.secret.isEmpty)
+                } header: { Text("Last.fm") } footer: {
+                    VStack(alignment: .leading) {
+                        Text("The API key adds Last.fm’s similar artists. Signing in also shows how often you’ve played each one.")
+                        Link("Get a free API key", destination: URL(string: "https://www.last.fm/api/account/create")!)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
-                .font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
-                TextField("Client ID", text: $accounts.credentials.musicBrainz.clientID)
-                SecureField("Client secret", text: $accounts.credentials.musicBrainz.clientSecret)
-                LabeledContent("Callback URL") { Text(MusicBrainz.redirectURI).textSelection(.enabled) }
-                AccountRow(service: .musicBrainz, username: accounts.credentials.musicBrainz.username,
-                           ready: !accounts.credentials.musicBrainz.clientID.isEmpty && !accounts.credentials.musicBrainz.clientSecret.isEmpty)
-            } header: { Text("MusicBrainz") } footer: {
-                VStack(alignment: .leading) {
-                    Text("Genres and connections work without an account. Signing in marks artists in your collections.")
-                    Link("Register an application", destination: URL(string: "https://musicbrainz.org/account/applications/register")!)
+                Section {
+                    TextField("Client ID", text: $accounts.credentials.musicBrainz.clientID)
+                    SecureField("Client secret", text: $accounts.credentials.musicBrainz.clientSecret)
+                    LabeledContent("Callback URL") { Text(MusicBrainz.redirectURI).textSelection(.enabled) }
+                    AccountRow(service: .musicBrainz, username: accounts.credentials.musicBrainz.username,
+                               ready: !accounts.credentials.musicBrainz.clientID.isEmpty && !accounts.credentials.musicBrainz.clientSecret.isEmpty)
+                } header: { Text("MusicBrainz") } footer: {
+                    VStack(alignment: .leading) {
+                        Text("Genres and connections work without an account. Signing in marks artists in your collections.")
+                        Link("Register an application", destination: URL(string: "https://musicbrainz.org/account/applications/register")!)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
-                .font(.caption).foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text(accounts.isLoading ? "Reading your accounts from the keychain…" : "Your accounts couldn’t be read from the keychain.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if accounts.isLoading { ProgressView().controlSize(.small) } else { Button("Try Again") { Task { await accounts.load() } } }
+                }
             }
             if let error = accounts.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             }
+            Text("The keychain is only used here, so Last.fm and your MusicBrainz collections connect when you open this page, and stay connected until you quit the app.")
+                .font(.caption).foregroundStyle(.secondary)
             Text("ListenBrainz and Deezer need no account. Artist names are sent to these services when you open an artist; your music files never leave this Mac.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped).fixedSize(horizontal: false, vertical: true)
+        .task { await accounts.load() }
         .onSubmit { accounts.save() }
         .onDisappear { accounts.save() }
     }

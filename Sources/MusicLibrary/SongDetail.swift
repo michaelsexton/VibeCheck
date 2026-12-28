@@ -30,7 +30,7 @@ struct SongDetail: View {
                     VStack(alignment: .leading, spacing: 28) {
                         vibe(track)
                         mixing(track)
-                        similarHere
+                        similarHere(track)
                         similarElsewhere
                         similarArtists
                     }
@@ -78,7 +78,7 @@ struct SongDetail: View {
 
     private func header(_ track: Track) -> some View {
         HStack(alignment: .top, spacing: 16) {
-            Button { player.track?.id == id ? player.toggle() : player.play(track) } label: {
+            Button { player.toggle(track, in: library.visibleTracks) } label: {
                 Image(systemName: isPlaying(id) ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 44))
             }
             .buttonStyle(.plain).foregroundStyle(.tint)
@@ -135,7 +135,7 @@ struct SongDetail: View {
                 ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
                     SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
                             note: match.relation.label, vibe: library.vibes.comparison(of: match.id, with: id), tempo: tempoLabel(match),
-                            open: { showSong(match.id) }, play: { play(match.track) })
+                            open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
                 }
                 if matches.count > 12 {
                     Button(showAllMatches ? "Show Fewer" : "Show All \(matches.count)") { showAllMatches.toggle() }.buttonStyle(.link)
@@ -147,7 +147,7 @@ struct SongDetail: View {
         }
     }
 
-    private var similarHere: some View {
+    private func similarHere(_ track: Track) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             heading("Similar in your library")
             Text("Matched by how songs sound, what listeners play together, and related artists.").foregroundStyle(.secondary)
@@ -155,7 +155,7 @@ struct SongDetail: View {
             ForEach(found.similar, id: \.track.id) { item in
                 SongRow(track: item.track, preferTags: library.preferTags, playing: isPlaying(item.track.id),
                         note: item.reasons.map(\.rawValue).joined(separator: ", "), tempo: nil,
-                        open: { showSong(item.track.id) }, play: { play(item.track) })
+                        open: { showSong(item.track.id) }, play: { player.toggle(item.track, in: [track] + found.similar.map(\.track)) })
             }
         }
     }
@@ -199,7 +199,6 @@ struct SongDetail: View {
     }
 
     private func isPlaying(_ id: Track.ID) -> Bool { player.track?.id == id && player.isPlaying }
-    private func play(_ track: Track) { player.track?.id == track.id ? player.toggle() : player.play(track) }
 
     private func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
 

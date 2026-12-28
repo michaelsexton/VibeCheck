@@ -64,12 +64,12 @@ struct AlbumDetail: View {
                 List(album.tracks, selection: $selection) { track in
                     SongListRow(track: track, number: track.trackNumber.map(String.init) ?? "", showArtist: album.isCompilation || track.artist != album.artist,
                                  preferTags: library.preferTags,
-                                 playing: player.track?.id == track.id && player.isPlaying) { play(track) }
+                                 playing: player.track?.id == track.id && player.isPlaying) { player.toggle(track, in: album.tracks) }
                 }
                 .contextMenu(forSelectionType: Track.ID.self) { ids in
                     if let id = ids.first, let track = library.track(id) {
                         Button("Show Song Info") { showSong(id) }
-                        Button("Play") { player.play(track) }
+                        Button("Play") { player.play(track, in: album.tracks) }
                         AddToVibeMenu(songs: [id], library: library)
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([track.url]) }
                     }
@@ -108,8 +108,6 @@ struct AlbumDetail: View {
             .buttonStyle(.borderedProminent).controlSize(.large).fixedSize()
         }
     }
-
-    private func play(_ track: Track) { player.track?.id == track.id ? player.toggle() : player.play(track) }
 }
 
 private struct Cover: View {
