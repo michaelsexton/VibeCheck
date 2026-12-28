@@ -1,0 +1,93 @@
+# Music Library
+
+A native Mac app that builds a library from folders you choose, detects the key and BPM of each
+song, and finds similar artists. It never changes your music files.
+
+    scripts/build-app.sh     # builds "build/Music Library.app"
+    scripts/test.sh          # runs the tests
+
+Needs macOS 14 and the Xcode Command Line Tools; full Xcode is not required.
+
+## Services
+
+| Service      | Used for                          | Setup                                             |
+|--------------|-----------------------------------|---------------------------------------------------|
+| ListenBrainz | Similar artists                   | None                                              |
+| Deezer       | Similar artists, pictures         | None                                              |
+| MusicBrainz  | Genres, band members, collections | None; sign in only for your collections           |
+| Last.fm      | Similar artists, your play counts | API key; sign in only for play counts             |
+
+Keys go in Settings > Accounts and are stored in the Keychain. When registering a MusicBrainz
+application, use the callback URL `http://localhost:43117/musicbrainz`.
+
+## Song page
+
+Double-click a song to see it. "Mixes well" lists songs within ±6% of its BPM whose key is the
+same, the relative major/minor, or one step either way on the Camelot wheel. Similar songs combine
+how songs sound to CLAP (below) with ListenBrainz, Deezer and Last.fm suggestions.
+
+## Idle work
+
+BPM, key and vibe are worked out only while the app is open, the Mac is plugged in and nobody has used
+it for five minutes (or its display is asleep). Work stops within a couple of seconds when someone
+returns. Examples in My Vibes come first, then songs you've played, then songs done before whose files
+have changed; these get BPM, key and vibe before any others. Next are songs by artists you've played,
+then the rest in a fixed shuffle. Settings can leave out the vibes of those last two groups.
+
+Suggested songs and artists you don't have open a page of their own, tagged "Not in library", with details from
+MusicBrainz and Deezer and links to hear or buy them. "Open in" leads to the exact page;
+"Search" to a search. Only names and the services' own IDs are sent.
+
+## Vibe
+
+Each song is placed on three scales: bright to dark, calm to intense, and groovy to dreamy. Places
+are relative to your library, so they shift as it grows, and need at least 20 songs. The Vibe menu
+in Songs filters by them; a song counts as dark, say, if it is in the darkest third.
+
+They come from CLAP, a model that matches music with descriptions of it. It runs on this Mac and
+averages eight ten-second excerpts per song. The model (140 MB) is not in version control. Without
+it the app still builds, minus these features; `scripts/convert-clap.py` explains how to make it.
+Converted and original agree closely on a 360-song library (median similarity 0.999).
+
+The song page describes a song in words, with its genre ("Dark, calm, dreamy trip hop"), and Mixes well
+says how each match compares: "Same vibe", or "Darker, calmer" where they are at least a third of the
+library apart on a scale. Matches with the same vibe come first, then the rest, each by tempo and key.
+
+Under My Vibes you can name a vibe and give it example songs; the app lists the songs closest to what
+the examples share. Adding good matches as examples sharpens it.
+
+CLAP was no better than guessing "House" at naming genres, so it isn't used for that. It is LAION's
+`larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.
+
+## Albums
+
+Songs are grouped by album and album artist, with covers read from the files' tags. When the album
+artist is missing, three or more artists on one album in the same folder count as a compilation.
+Songs without an album tag appear only under Songs and Artists.
+
+## Large libraries
+
+Tested with 100,000 files. Grouping, sorting, searching and matching run off the main thread
+(`Refresher` in `Idle.swift` spaces them out), vibe vectors have their own database table and one block
+of memory (2 KB a song), and the song list is an `NSTableView`, because SwiftUI's `Table` compares
+every row on each change.
+
+## Layout
+
+- `Sources/MusicCore`: analysis, scanning, storage and service clients
+- `Sources/MusicLibrary`: the SwiftUI app
+- `Models`: the converted CLAP model and the directions of the vibe scales
+- `Sources/music-analyze`: command-line tool for single files, similarity lookups and benchmarks
+
+## Detection accuracy
+
+The benchmark layers GarageBand's labelled Apple Loops into mixes. On the held-out half (118):
+BPM exact 91% (100% allowing half/double time); key exact 71%, exact or mix-compatible 85%.
+Loops repeat perfectly, so expect lower BPM accuracy on live recordings.
+
+The key profiles in `KeyDetector` were learned by logistic regression on random mixes of the other
+half's loops, with minor keys weighted to 80%. They lean toward minor, so major keys are missed
+more often.
+
+    python3 scripts/benchmark-manifest.py build/benchmark.json
+    swift run -c release music-analyze --benchmark build/benchmark.json

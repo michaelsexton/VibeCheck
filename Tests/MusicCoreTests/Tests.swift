@@ -1,0 +1,340 @@
+import Foundation
+import Testing
+@testable import MusicCore
+
+/// Kick on each beat plus sustained triads, at 22,050 Hz.
+func song(bpm: Double, chords: [[Int]], seconds: Double = 40) -> [Float] {
+    let rate = 22050.0, beat = rate * 60 / bpm
+    return (0..<Int(rate * seconds)).map { i in
+        let t = Double(i) / rate, sinceBeat = Double(i).truncatingRemainder(dividingBy: beat) / rate
+        let kick = sin(2 * .pi * 55 * sinceBeat) * exp(-sinceBeat * 25)
+        let chord = chords[Int(Double(i) / (beat * 4)) % chords.count]
+        let tones = chord.map { sin(2 * .pi * 440 * pow(2, Double($0 - 69) / 12) * t) }.reduce(0, +)
+        return Float(kick + 0.15 * tones)
+    }
+}
+
+@Test(arguments: [84.0, 98.0, 123.0, 128.0, 140.0])
+func detectsTempo(bpm: Double) throws {
+    let result = try AudioAnalyzer.analyze(samples: song(bpm: bpm, chords: [[60, 64, 67]]))
+    #expect(abs((result.bpm ?? 0) - bpm) < 0.5)
+}
+
+@Test func detectsKey() throws {
+    // I–IV–V in D major, and i–iv–v in A minor.
+    let major = try AudioAnalyzer.analyze(samples: song(bpm: 120, chords: [[62, 66, 69], [67, 71, 74], [69, 73, 76], [62, 66, 69]]))
+    #expect(major.key?.name == "D major")
+    let minor = try AudioAnalyzer.analyze(samples: song(bpm: 120, chords: [[57, 60, 64], [62, 65, 69], [64, 67, 71], [57, 60, 64]]))
+    #expect(minor.key?.name == "A minor")
+}
+
+@Test func silenceAndShortClipsAreHandled() throws {
+    #expect(try AudioAnalyzer.analyze(samples: .init(repeating: 0, count: 22050 * 10)).bpm == nil)
+    #expect(throws: AnalysisError.self) { try AudioAnalyzer.analyze(samples: .init(repeating: 0, count: 100)) }
+}
+
+@Test func keyNotation() {
+    #expect(MusicalKey(parsing: "Am")?.camelot == "8A")
+    #expect(MusicalKey(parsing: "C")?.camelot == "8B")
+    #expect(MusicalKey(parsing: "G major")?.camelot == "9B")
+    #expect(MusicalKey(parsing: "F#m") == MusicalKey(parsing: "11A"))
+    #expect(MusicalKey(parsing: "Dbmin") == MusicalKey(parsing: "C♯ minor"))
+    #expect(MusicalKey(parsing: "Cb")?.name == "B major")
+    for bad in ["", "H", "13A", "8C", "Unknown", "All"] { #expect(MusicalKey(parsing: bad) == nil) }
+    #expect(Set((0..<24).map { MusicalKey(rawValue: $0)!.camelot }).count == 24)
+}
+
+@Test func artistNames() {
+    #expect(ArtistName.normalize("The Beatles") == ArtistName.normalize("beatles"))
+    #expect(ArtistName.normalize("Sigur Rós") == "sigurros")
+    #expect(ArtistName.normalize("Simon & Garfunkel") == ArtistName.normalize("Simon and Garfunkel"))
+    #expect(!ArtistName.normalize("!!!").isEmpty)
+    #expect(ArtistName.withoutGuests("Kaytranada (feat. Syd)") == "Kaytranada")
+    #expect(ArtistName.withoutGuests("Little Feat") == "Little Feat")
+}
+
+@Test func mergeRewardsAgreement() {
+    func artist(_ name: String, _ source: SimilaritySource) -> SimilarArtist { .init(name: name, sources: [source]) }
+    let merged = SimilarityFinder.merge([
+        [artist("Solo Pick", .deezer), artist("The Shared", .deezer), artist("Me", .deezer)],
+        [artist("Other", .lastFM), artist("shared", .lastFM)],
+    ], excluding: "Me")
+    #expect(merged.first?.name == "The Shared")
+    #expect(merged.first?.sources == [.deezer, .lastFM])
+    #expect(merged.count == 3)
+}
+
+@Test func signingAndEncoding() {
+    // MD5 of "api_keyKmethodauth.getSessiontokenTS".
+    let signature = LastFM.signature(["token": "T", "method": "auth.getSession", "api_key": "K"], secret: "S")
+    #expect(signature == "a9b7c596842f7f7bf14e3f42ba211de8")
+    // RFC 7636 appendix B.
+    #expect(MusicBrainz.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    #expect(URL.formEncode(["a": "Florence + the Machine & co"]) == "a=Florence%20%2B%20the%20Machine%20%26%20co")
+}
+
+@Test func flacComments() {
+    func field(_ s: String) -> [UInt8] { withUnsafeBytes(of: UInt32(s.utf8.count).littleEndian, Array.init) + Array(s.utf8) }
+    let block = field("vendor") + [3, 0, 0, 0] + field("title=Sóng") + field("BPM=128") + field("INITIALKEY=8A")
+    let tags = Tags(vorbis: FLACComments.parse(block))
+    #expect(tags.title == "Sóng" && tags.bpm == 128 && tags.key?.name == "A minor")
+    _ = FLACComments.parse([255, 255, 255, 127, 1]) // corrupt lengths must not crash
+}
+
+@Test func scanAndStore() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "ml-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let music = root.appending(path: "music/sub")
+    try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
+    try Data([1]).write(to: music.appending(path: "Air - La Femme.mp3"))
+    try Data([1]).write(to: music.appending(path: "cover.jpg"))
+    let folder = FolderScanner.canonicalPath(root.appending(path: "music"))
+
+    // Overlapping folders list each file once; an absent folder never confirms deletions.
+    let listing = FolderScanner.list(folders: [folder, folder + "/sub", "/Volumes/Absent"])
+    #expect(listing.files.count == 1)
+    #expect(!listing.confirmsMissing("/Volumes/Absent/a.mp3"))
+    #expect(listing.confirmsMissing(folder + "/gone.mp3"))
+
+    var track = await TagReader.read(try #require(listing.files.first))
+    #expect(track.artist == "Air" && track.title == "La Femme" && track.needsAnalysis)
+    track.apply(.success(AudioAnalysis(bpm: 90, bpmConfidence: 1, key: MusicalKey(rawValue: 21), keyConfidence: 1)))
+    track.vibeVersion = VibeListener.version
+    track.taggedBPM = 180
+    #expect(track.bpm(preferTags: true)?.value == 180 && track.bpm(preferTags: false)?.value == 90)
+
+    let store = try LibraryStore(url: root.appending(path: "db/library.sqlite"))
+    try await store.addFolder(folder)
+    // Vectors that used to be inside a song's row are moved out, once, and nothing else is lost.
+    var row = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(track)) as? [String: Any])
+    let old: [Float] = [0.6, -0.8]
+    row["vibeData"] = old.withUnsafeBytes { Data($0) }.base64EncodedString()
+    try await store.saveRow(path: track.path, JSONSerialization.data(withJSONObject: row))
+    #expect(try await store.tracks() == [track])
+    #expect(try await store.vectors().ids == [track.path])
+    var unheard = track
+    unheard.path += "2"
+    unheard.vibeVersion = nil
+    try await store.save([track, unheard], vectors: [track.path: [0, 1]])
+    #expect(VibeIndex(try await store.vectors()).contains(track.path))
+    #expect(try await store.vectors().ids == [track.path])
+    #expect(try await store.vectors(version: -1).ids.isEmpty)
+    try await store.deleteTracks([unheard.path])
+    #expect(try await store.tracks() == [track])
+    #expect(try await store.folders() == [folder])
+    var vibe = CustomVibe(name: "Night", examples: [track.path])
+    try await store.save(vibe)
+    vibe.name = "Late night"
+    try await store.save(vibe)
+    #expect(try await store.vibes() == [vibe])
+    try await store.deleteVibe(vibe.id)
+    #expect(try await store.vibes().isEmpty)
+    try await store.deleteTracks([track.path])
+    #expect(try await store.tracks().isEmpty)
+    #expect(try await store.vectors().ids.isEmpty)
+    try await store.cache(["a": 1], key: "k")
+    #expect(try await store.cached([String: Int].self, key: "k", maxAge: 60) == ["a": 1])
+    #expect(try await store.cached([String: Int].self, key: "k", maxAge: -60) == nil)
+}
+
+@Test func signInCallback() async throws {
+    let result = try await LoopbackServer.waitForCallback(path: "/cb", timeout: .seconds(10)) {
+        Task {
+            _ = try await URLSession.shared.data(from: URL(string: LoopbackServer.baseURL + "/favicon.ico")!)
+            _ = try await URLSession.shared.data(from: URL(string: LoopbackServer.baseURL + "/cb?token=a%2Bb")!)
+        }
+    }
+    #expect(result == ["token": "a+b"])
+}
+
+private func track(_ path: String, bpm: Double?, key: String?) -> Track {
+    var track = Track(path: path, fileSize: 0, modified: .distantPast, title: path, artist: "A", duration: 1)
+    track.detectedBPM = bpm
+    track.detectedKey = key.flatMap(MusicalKey.init(parsing:))
+    return track
+}
+
+@Test func mixMatching() {
+    let song = track("song", bpm: 100, key: "8A")
+    let others = [
+        song, track("same", bpm: 100, key: "8A"), track("edge", bpm: 106, key: "8A"), track("low", bpm: 94, key: "8B"),
+        track("up", bpm: 101, key: "9A"), track("down", bpm: 99, key: "7A"),
+        track("too fast", bpm: 106.1, key: "8A"), track("clash", bpm: 100, key: "3A"), track("diagonal", bpm: 100, key: "9B"),
+        track("double", bpm: 200, key: "8A"), track("no key", bpm: 100, key: nil), track("no bpm", bpm: nil, key: "8A"),
+    ]
+    let matches = MixMatch.find(for: song, in: others, preferTags: true, includeHalfAndDouble: false)
+    #expect(matches.first?.id == "same")
+    #expect(Set(matches.map(\.id)) == ["same", "edge", "low", "up", "down"])
+    #expect(MixMatch.find(for: song, in: others, preferTags: true, includeHalfAndDouble: true).contains { $0.id == "double" && $0.isHalfOrDouble })
+    // The Camelot wheel wraps: 12A and 1A are neighbours.
+    #expect(KeyRelation(from: MusicalKey(parsing: "12A")!, to: MusicalKey(parsing: "1A")!) == .stepUp)
+}
+
+@Test func vibeMatching() {
+    // Songs fan out from the first axis to the second.
+    var songs = VibeVectors(), few = VibeVectors()
+    for i in 0..<21 {
+        let angle = Float(i) / 20 * .pi / 2
+        // Length doesn't matter, only direction.
+        songs.append(String(format: "%02d", i), [2 * cos(angle), 2 * sin(angle)])
+        if i < 5 { few.append(String(format: "%02d", i), [cos(angle), sin(angle)]) }
+    }
+    let scales: VibeIndex.Directions = ["dark": [[-1, 1]], "intense": [[-1, 1], [0, 1]], "dreamy": [[1, -1]]]
+    let index = VibeIndex(songs, scales: scales)
+    #expect(index.nearest(to: "00", limit: 2) == ["01", "02"])
+    #expect(index.nearest(to: "none", limit: 5).isEmpty)
+    // Two examples point at what lies between them; ones that weren't heard are ignored.
+    #expect(Set(index.matching(["04", "08", "none"], limit: 3)) == ["05", "06", "07"])
+    #expect(index.matching(["none"], limit: 3).isEmpty && index.matching([], limit: 3).isEmpty)
+    #expect(index.place(of: "00", on: .dark) == 0 && index.place(of: "20", on: .dark) == 1 && index.place(of: "10", on: .dark) == 0.5)
+    #expect(index.description(of: "20") == ["Dark", "Intense", "Groovy", "Menacing"])
+    #expect(index.description(of: "00") == ["Bright", "Calm", "Dreamy"] && index.description(of: "10").isEmpty)
+    #expect(index.place(of: "none", on: .dark) == nil && !index.isClearly("none", .dark, high: false))
+    // Song 20 is the darkest, most intense and grooviest; 00 is the opposite.
+    #expect(index.comparison(of: "20", with: "10") == "Darker, more intense, groovier")
+    #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer, dreamier")
+    #expect(index.comparison(of: "12", with: "10") == "Same vibe" && index.comparison(of: "none", with: "10") == nil)
+    // Same vibes move to the front; within each group the closest tempo still leads.
+    let mixes = MixMatch.find(for: track("10", bpm: 100, key: "8A"), in: [
+        track("20", bpm: 100, key: "8A"), track("none", bpm: 101, key: "8A"), track("12", bpm: 102, key: "8A"), track("09", bpm: 103, key: "8A"),
+    ], preferTags: true, includeHalfAndDouble: false)
+    #expect(mixes.map(\.id) == ["20", "none", "12", "09"])
+    #expect(index.sameVibeFirst(mixes, as: "10").map(\.id) == ["12", "09", "20", "none"])
+    #expect(index.summary(of: "00", genre: "Trip Hop") == "Bright, calm, dreamy trip hop")
+    #expect(index.summary(of: "00", genre: nil) == "Bright, calm, dreamy" && index.summary(of: "none", genre: "Trip Hop") == nil)
+    #expect(index.summary(of: "10", genre: "Electronic;Pop") == "Electronic music without a strong vibe")
+    #expect(index.summary(of: "10", genre: "Other") == "No strong vibe")
+    #expect(["UK Garage", "French touch", "R&B", "Techno/Minimal"].map(GenreName.inSentence) == ["UK garage", "French touch", "R&B", "techno/minimal"])
+    // Too few songs to rank, but they can still be compared.
+    let small = VibeIndex(few, scales: scales)
+    #expect(small.place(of: "00", on: .dark) == nil && small.nearest(to: "00", limit: 1) == ["01"])
+    #expect(VibeIndex().nearest(to: "00", limit: 1).isEmpty && !VibeIndex().contains("00"))
+}
+
+@Test func idleQueue() {
+    /// `done` is the version that both jobs last ran at.
+    func song(_ path: String, artist: String, played: Double? = nil, done: (analysis: Int, vibe: Int)? = nil) -> Track {
+        var song = track(path, bpm: 100, key: "8A")
+        song.artist = artist
+        song.lastPlayed = played.map(Date.init(timeIntervalSince1970:))
+        song.analysisVersion = done?.analysis
+        song.vibeVersion = done?.vibe
+        return song
+    }
+    let now = (analysis: AudioAnalyzer.version, vibe: VibeListener.version)
+    let songs = [
+        song("other", artist: "C"), song("same artist", artist: "B feat. D"), song("changed", artist: "E", done: (0, 0)),
+        song("played", artist: "B", played: 1), song("played lately", artist: "B", played: 2), song("example", artist: "F"),
+        song("done", artist: "B", played: 3, done: now), song("unheard", artist: "G", played: 4, done: (now.analysis, 0)),
+    ]
+    let first = ["example", "played lately", "played", "changed"], last = ["same artist", "other"]
+    let batches = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: true)
+    #expect(batches.map(\.job) == [.analysis, .vibe, .analysis, .vibe])
+    #expect(batches.map(\.songs) == [first, ["example", "unheard"] + first.dropFirst(), last, last])
+    // Leaving out unplayed songs still finds every song's BPM and key.
+    let fewer = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: false)
+    #expect(fewer == Array(batches.prefix(3)))
+    #expect(IdleQueue.batches([songs[6]], examples: [], vibesOfUnplayed: true).isEmpty)
+
+    // A file that was edited keeps its history and results until it is done again.
+    var edited = track("done", bpm: nil, key: nil)
+    edited.keepHistory(from: songs[6])
+    #expect(edited.lastPlayed == songs[6].lastPlayed && edited.detectedBPM == 100 && edited.detectedKey == songs[6].detectedKey)
+    #expect(edited.vibeVersion == 0 && edited.needsVibe && edited.analysisVersion == 0 && edited.needsAnalysis)
+}
+
+@Test func libraryGroups() async {
+    var songs = [track("/m/1", bpm: 1, key: nil), track("/m/2", bpm: 1, key: nil), track("/m/3", bpm: 1, key: nil)]
+    songs[0].artist = "The Knife"; songs[1].artist = "Knife feat. Robyn"; songs[2].artist = "Air"
+    songs[0].title = "Pass This On"; songs[1].title = "Pass This On (Radio Edit)"
+    songs[0].album = "Deep Cuts"; songs[1].album = "Deep cuts"
+    let groups = await LibraryGroups(Dictionary(uniqueKeysWithValues: songs.map { ($0.path, $0) }))
+    #expect(groups.artists.map(\.name) == ["Air", "The Knife"] && groups.artists.map(\.trackCount) == [1, 2])
+    #expect(groups.byArtist["knife"] == ["/m/1", "/m/2"] && groups.albums.map(\.tracks.count) == [2])
+    #expect(groups.bySong[SongName.key(title: "Pass this on", artist: "The Knife")] == ["/m/1", "/m/2"])
+}
+
+@Test func shortClipsAreRepeated() {
+    let filled = VibeListener.fill([Float](repeating: 1, count: 200_000))
+    #expect(filled.count == 480_000 && filled[399_999] == 1 && filled[400_000] == 0)
+}
+
+@Test func musicLinks() throws {
+    let page = URL(string: "https://moderat.bandcamp.com/track/a-new-error")!, fake = URL(string: "https://notbeatport.com/x")!
+    let buy = MusicLink.forSong(title: "Drum & Bass? (Remastered)", artist: "A/B feat. C", pages: [fake, page]).buy
+    #expect(buy.first?.url == page && buy.first?.isExact == true)
+    let beatport = try #require(buy.first { $0.service == "Beatport" })
+    #expect(!beatport.isExact && beatport.url.absoluteString == "https://www.beatport.com/search/tracks?q=A%2FB%20Drum%20%26%20Bass%3F")
+    #expect(MusicLink.forSong(title: "a", artist: "b", pages: []).listen.map(\.service) == ["YouTube", "Spotify", "Apple Music", "Deezer", "SoundCloud"])
+    let tidal = URL(string: "https://tidal.com/track/1")!
+    #expect(MusicLink.forSong(title: "a", artist: "b", pages: [tidal]).listen.last?.url == tidal)
+
+    let locale = Locale(identifier: "en_GB")
+    #expect(["1994-08-22", "2002-12", "1998"].map { SongInfo(released: $0).releaseDate(locale: locale) } == ["22 August 1994", "December 2002", "1998"])
+    // The first answer wins, and the second fills its gaps.
+    var info = SongInfo(album: "Dummy", released: "1994-08-22")
+    info.fill(from: SongInfo(album: "Best of", bpm: 120, pages: [tidal]))
+    #expect(info.album == "Dummy" && info.bpm == 120 && info.pages == [tidal])
+
+    let releases = try JSONDecoder().decode([MusicBrainz.Release].self, from: Data("""
+        [{"id": "1", "title": "Hits", "date": "1990", "status": "Official", "release-group": {"primary-type": "Album", "secondary-types": ["Compilation"]}},
+         {"id": "2", "title": "Reissue", "date": "2004", "status": "Official", "release-group": {"primary-type": "Album", "secondary-types": []}},
+         {"id": "3", "title": "Album", "date": "1994-08", "status": "Official", "release-group": {"primary-type": "Album"}},
+         {"id": "4", "title": "Undated", "date": "", "status": "Official", "release-group": {"primary-type": "Album"}},
+         {"id": "5", "title": "Bootleg", "date": "1993", "status": "Bootleg", "release-group": null}]
+        """.utf8))
+    #expect(MusicBrainz.Release.original(releases)?.title == "Album")
+}
+
+@Test func artistInfo() throws {
+    let info = try JSONDecoder().decode(MusicBrainz.ArtistRecord.self, from: Data("""
+        {"id": "x", "type": "Group", "disambiguation": "", "area": {"name": "United Kingdom"}, "begin-area": {"name": "Bristol"},
+         "life-span": {"begin": "1991-05", "end": null}, "genres": [{"name": "dub", "count": 1}, {"name": "trip hop", "count": 9}],
+         "relations": [{"type": "official homepage", "ended": false, "url": {"resource": "https://web.archive.org/web/1/http://old.example"}},
+                       {"type": "official homepage", "ended": false, "url": {"resource": "http://band.example/"}},
+                       {"type": "discogs", "ended": true, "url": {"resource": "https://www.discogs.com/artist/1"}},
+                       {"type": "purchase for download", "ended": false, "url": {"resource": "https://itunes.apple.com/us/artist/id2"}},
+                       {"type": "founder", "ended": false}]}
+        """.utf8)).info
+    #expect(info.note == nil && info.origin == "Bristol, United Kingdom" && info.began == "1991" && info.ended == nil && !info.isPerson)
+    #expect(info.genres == ["trip hop", "dub"] && info.website?.host() == "band.example")
+    let links = MusicLink.forArtist("Sigur Rós", pages: info.pages)
+    #expect(links.listen.filter(\.isExact).map(\.service) == ["Apple Music"])
+    #expect(links.buy.first { $0.service == "Discogs" }?.url.absoluteString == "https://www.discogs.com/search/?type=artist&q=Sigur%20R%C3%B3s")
+}
+
+@Test func songNames() {
+    let key = SongName.key(title: "Teardrop", artist: "Massive Attack")
+    #expect(SongName.key(title: "Teardrop (2019 Remastered)", artist: "Massive Attack") == key)
+    #expect(SongName.key(title: "Teardrop - Remastered 2019", artist: "Massive Attack feat. Liz") == key)
+    #expect(SongName.key(title: "Teardrop [feat. Elizabeth Fraser]", artist: "Massive Attack") == key)
+    #expect(SongName.key(title: "Teardrop (Original Mix)", artist: "Massive Attack") == key)
+    #expect(SongName.key(title: "Teardrop (Mad Professor Remix)", artist: "Massive Attack") != key)
+}
+
+@Test func librarySimilarityPrefersAgreement() {
+    let ranked = LibrarySimilarity.rank(sound: ["x", "y"], listeners: ["y"], artists: ["z"])
+    #expect(ranked.first?.id == "y" && ranked.first?.reasons == [.listeners, .sound])
+    #expect(Set(ranked.map(\.id)) == ["x", "y", "z"])
+}
+
+@Test func albumGrouping() {
+    func song(_ path: String, _ artist: String, _ album: String?, by albumArtist: String? = nil, _ number: Int? = nil) -> Track {
+        Track(path: path, fileSize: 0, modified: .distantPast, title: path, artist: artist, albumArtist: albumArtist,
+              album: album, trackNumber: number, duration: 60)
+    }
+    let albums = Album.group([
+        song("/m/2.mp3", "Air feat. Beth Hirsch", "Moon Safari", 2), song("/m/10.mp3", "Air", "Moon Safari", by: "AIR", 10),
+        song("/m/1.mp3", "Air", "moon safari", 1), song("/m/x.mp3", "Air", "Moon Safari"),
+        // Same name, different artists: two albums, even in one folder.
+        song("/m/q.mp3", "Queen", "Greatest Hits", 1), song("/m/a.mp3", "ABBA", "Greatest Hits", 1),
+        // No album artist, three artists, two disc folders: one compilation in disc order.
+        song("/c/CD 2/1.mp3", "D", "Mix", 1), song("/c/CD1/1.mp3", "E", "Mix", 1), song("/c/CD1/2.mp3", "F", "Mix", 2),
+        song("/v/1.mp3", "G", "Tagged", by: "Various Artists", 1), song("/v/2.mp3", "H", "Tagged", by: "Various Artists", 2),
+        song("/m/none.mp3", "Air", nil),
+    ])
+    #expect(albums.map(\.artist) == ["ABBA", "Air", "Queen", "Various Artists", "Various Artists"])
+    #expect(albums[1].tracks.map(\.path) == ["/m/1.mp3", "/m/2.mp3", "/m/10.mp3", "/m/x.mp3"])
+    #expect(albums[3].tracks.map(\.path) == ["/c/CD1/1.mp3", "/c/CD1/2.mp3", "/c/CD 2/1.mp3"])
+    #expect(albums[4].title == "Tagged" && albums[4].isCompilation && albums[4].duration == 120)
+}

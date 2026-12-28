@@ -1,0 +1,191 @@
+import MusicCore
+import SwiftUI
+
+@main
+struct MusicLibraryApp: App {
+    @State private var library = LibraryModel()
+    @State private var accounts = AccountsModel()
+    @State private var player = Player()
+
+    var body: some Scene {
+        Window("Music Library", id: "main") {
+            ContentView()
+                .environment(library).environment(accounts).environment(player)
+                .frame(minWidth: 820, minHeight: 480)
+                .onAppear { player.onPlay = { [library] in library.recordPlay(of: $0) } }
+        }
+        .defaultSize(width: 1180, height: 720)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Add Folders…") { library.chooseFolders() }.keyboardShortcut("o")
+                Button("Rescan Folders") { library.rescan() }.keyboardShortcut("r").disabled(library.folders.isEmpty)
+            }
+        }
+        Settings { SettingsView().environment(library).environment(accounts) }
+    }
+}
+
+struct ContentView: View {
+    enum Section: Hashable { case songs, albums, artists, vibe(CustomVibe.ID) }
+    /// A page opened on top of the current section.
+    enum Page: Hashable { case song(Track.ID), elsewhereSong(SimilarSong), elsewhereArtist(SimilarArtist), album(Album.ID) }
+
+    @Environment(LibraryModel.self) private var library
+    @Environment(Player.self) private var player
+    @State private var section: Section? = .songs
+    @State private var artist: ArtistEntry.ID?
+    @State private var albumFilter = ""
+    @State private var pages: [Page] = []
+
+    var body: some View {
+        @Bindable var library = library
+        NavigationSplitView {
+            List(selection: $section) {
+                SwiftUI.Section("Library") {
+                    Label("Songs", systemImage: "music.note").badge(library.trackCount).tag(Section.songs)
+                    Label("Albums", systemImage: "square.stack").badge(library.albums.count).tag(Section.albums)
+                    Label("Artists", systemImage: "music.mic").badge(library.artists.count).tag(Section.artists)
+                }
+                SwiftUI.Section("My Vibes") {
+                    ForEach(library.customVibes) { VibeSidebarRow(vibe: $0, library: library).tag(Section.vibe($0.id)) }
+                    Button("New Vibe…", systemImage: "plus") { library.naming = .new(from: []) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+                SwiftUI.Section("Folders") {
+                    ForEach(library.folders, id: \.self) { path in
+                        FolderRow(path: path, unreadable: library.unreadableFolders.contains(path)) { library.removeFolder(path) }
+                    }
+                    Button("Add Folders…", systemImage: "plus") { library.chooseFolders() }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 180, ideal: 210)
+            .safeAreaInset(edge: .bottom) { ProgressFooter() }
+        } detail: {
+            NavigationStack(path: $pages) {
+                Group {
+                    if library.folders.isEmpty {
+                        ContentUnavailableView {
+                            Label("No Music Yet", systemImage: "music.note.house")
+                        } description: {
+                            Text("Add a folder, or drop one here. Key and BPM are worked out on this Mac while it’s plugged in and idle, and your files are never changed.")
+                        } actions: {
+                            Button("Add Folders…") { library.chooseFolders() }.buttonStyle(.borderedProminent)
+                        }
+                    } else if section == .albums {
+                        AlbumsView(filter: $albumFilter) { pages.append(.album($0)) }
+                    } else if section == .artists {
+                        ArtistsView(selection: $artist, showSong: { pages.append(.song($0)) }, showElsewhere: { pages.append(.elsewhereArtist($0)) })
+                    } else if case .vibe(let id) = section, let vibe = library.customVibes.first(where: { $0.id == id }) {
+                        VibeDetail(vibe: vibe) { pages.append(.song($0)) }.id(id)
+                    } else {
+                        SongsView(showSong: { pages.append(.song($0)) }, showArtist: showArtist)
+                    }
+                }
+                .navigationDestination(for: Page.self) { page in
+                    switch page {
+                    case .song(let id): SongDetail(id: id, showSong: { pages.append(.song($0)) }, showElsewhere: { pages.append(.elsewhereSong($0)) },
+                                                    showElsewhereArtist: { pages.append(.elsewhereArtist($0)) }, showArtist: showArtist).id(id)
+                    case .elsewhereSong(let song): ElsewhereSong(song: song, showSong: { pages.append(.song($0)) }, showArtist: showArtist).id(song)
+                    case .elsewhereArtist(let artist): ElsewhereArtist(artist: artist, showArtist: showArtist).id(artist)
+                    case .album(let id): AlbumDetail(id: id, showSong: { pages.append(.song($0)) }, showArtist: showArtist).id(id)
+                    }
+                }
+            }
+            .onChange(of: section) { pages = [] }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if player.track != nil { PlayerBar() } }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            library.addFolders(urls)
+            return true
+        }
+        .sheet(isPresented: Binding(get: { library.naming != nil }, set: { if !$0 { library.naming = nil } })) {
+            if let naming = library.naming {
+                VibeNameSheet(naming: naming) { name in
+                    switch naming {
+                    case .new(let songs): section = .vibe(library.createVibe(named: name, from: songs))
+                    case .rename(let vibe): library.renameVibe(vibe.id, to: name)
+                    }
+                }
+            }
+        }
+        .onChange(of: library.customVibes) {
+            // The open vibe was deleted.
+            if case .vibe(let id) = section, !library.customVibes.contains(where: { $0.id == id }) { section = .songs }
+        }
+        .alert("Something went wrong", isPresented: Binding(
+            get: { library.errorMessage != nil }, set: { if !$0 { library.errorMessage = nil } }
+        )) {} message: { Text(library.errorMessage ?? "") }
+    }
+
+    private func showArtist(_ id: ArtistEntry.ID) {
+        artist = id
+        pages = []
+        section = .artists
+    }
+}
+
+// Like the table cells, list rows avoid the environment; see BPMCell.
+private struct FolderRow: View {
+    let path: String
+    let unreadable: Bool
+    let remove: () -> Void
+
+    var body: some View {
+        Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: unreadable ? "exclamationmark.triangle" : "folder")
+            .help(unreadable ? "\(path)\nCan’t be read right now. Its songs are kept." : path)
+            .contextMenu {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                Button("Remove from Library", action: remove)
+            }
+    }
+}
+
+private struct ProgressFooter: View {
+    @Environment(LibraryModel.self) private var library
+
+    var body: some View {
+        if library.isAnalyzing {
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView(value: Double(library.analysisDone), total: Double(library.analysisTotal))
+                Text("\(library.progressName) \(library.analysisDone) of \(library.analysisTotal)").monospacedDigit()
+            }
+            .font(.caption).foregroundStyle(.secondary).padding(12)
+        } else if library.isScanning {
+            HStack { ProgressView().controlSize(.small); Text("Reading folders…") }
+                .font(.caption).foregroundStyle(.secondary).padding(12)
+        }
+    }
+}
+
+private struct PlayerBar: View {
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        if let track = player.track {
+            HStack(spacing: 14) {
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title2).frame(width: 24)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+                VStack(alignment: .leading) {
+                    Text(track.title).fontWeight(.medium)
+                    Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                }
+                .lineLimit(1).frame(width: 200, alignment: .leading)
+                Text(time(player.position)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Slider(value: Binding(get: { min(player.position, track.duration) }, set: { player.seek(to: $0) }),
+                       in: 0...max(track.duration, 1)).controlSize(.small).accessibilityLabel("Position")
+                Text(time(track.duration)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
+            .overlay(alignment: .top) { Divider() }
+        }
+    }
+}
+
+func time(_ seconds: Double) -> String {
+    let total = Int(max(0, seconds))
+    return String(format: "%d:%02d", total / 60, total % 60)
+}

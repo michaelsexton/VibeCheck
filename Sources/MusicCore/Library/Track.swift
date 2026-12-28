@@ -1,0 +1,133 @@
+import Foundation
+
+public struct Track: Identifiable, Codable, Hashable, Sendable {
+    public var path: String
+    public var fileSize: Int64
+    public var modified: Date
+
+    public var title: String
+    public var artist: String
+    public var albumArtist: String?
+    public var album: String?
+    public var genre: String?
+    public var year: Int?
+    public var trackNumber: Int?
+    public var duration: Double
+    public var artistMBID: String?
+
+    public var taggedBPM: Double?
+    public var taggedKey: MusicalKey?
+
+    public var detectedBPM: Double?
+    public var bpmConfidence: Double?
+    public var detectedKey: MusicalKey?
+    public var keyConfidence: Double?
+    /// The analyzer version that last processed this file, 0 if the file has changed since, or nil if still pending.
+    public var analysisVersion: Int?
+    public var analysisError: String?
+
+    /// The listener version that last processed this file, 0 if the file has changed since, or nil
+    /// if it was never heard. What was heard is stored separately; see `VibeVectors`.
+    public var vibeVersion: Int?
+
+    /// Plays in this app. Nil means never.
+    public var playCount: Int?
+    public var lastPlayed: Date?
+
+    /// The user's own correction, which always wins.
+    public var correctedBPM: Double?
+
+    init(path: String, fileSize: Int64, modified: Date, title: String, artist: String, albumArtist: String? = nil,
+         album: String? = nil, genre: String? = nil, year: Int? = nil, trackNumber: Int? = nil, duration: Double,
+         artistMBID: String? = nil, taggedBPM: Double? = nil, taggedKey: MusicalKey? = nil) {
+        self.path = path
+        self.fileSize = fileSize
+        self.modified = modified
+        self.title = title
+        self.artist = artist
+        self.albumArtist = albumArtist
+        self.album = album
+        self.genre = genre
+        self.year = year
+        self.trackNumber = trackNumber
+        self.duration = duration
+        self.artistMBID = artistMBID
+        self.taggedBPM = taggedBPM
+        self.taggedKey = taggedKey
+    }
+
+    public var id: String { path }
+    public var url: URL { URL(fileURLWithPath: path) }
+    public var needsAnalysis: Bool { analysisVersion != AudioAnalyzer.version }
+    public var needsVibe: Bool { vibeVersion != VibeListener.version }
+
+    /// Takes over what the user did to an earlier version of the same file.
+    public mutating func keepHistory(from old: Track) {
+        correctedBPM = old.correctedBPM
+        playCount = old.playCount
+        lastPlayed = old.lastPlayed
+        // Most changes are to tags, so what was detected still stands until the song is done again.
+        detectedBPM = old.detectedBPM
+        bpmConfidence = old.bpmConfidence
+        detectedKey = old.detectedKey
+        keyConfidence = old.keyConfidence
+        analysisVersion = old.analysisVersion.map { _ in 0 }
+        vibeVersion = old.vibeVersion.map { _ in 0 }
+    }
+
+    /// The artist this track is filed under: album artist where useful, without featured guests.
+    public var primaryArtist: String {
+        if let albumArtist, !albumArtist.isEmpty,
+           ArtistName.normalize(albumArtist) != ArtistName.normalize("Various Artists") {
+            return ArtistName.withoutGuests(albumArtist)
+        }
+        return ArtistName.withoutGuests(artist)
+    }
+
+    public enum Source: Sendable { case corrected, tag, detected }
+
+    public func bpm(preferTags: Bool) -> (value: Double, source: Source)? {
+        if let correctedBPM { return (correctedBPM, .corrected) }
+        if preferTags, let taggedBPM { return (taggedBPM, .tag) }
+        if let detectedBPM { return (detectedBPM, .detected) }
+        return taggedBPM.map { ($0, .tag) }
+    }
+
+    public func key(preferTags: Bool) -> (value: MusicalKey, source: Source)? {
+        if preferTags, let taggedKey { return (taggedKey, .tag) }
+        if let detectedKey { return (detectedKey, .detected) }
+        return taggedKey.map { ($0, .tag) }
+    }
+
+    public mutating func apply(_ result: Result<AudioAnalysis, any Error>) {
+        analysisVersion = AudioAnalyzer.version
+        switch result {
+        case .success(let analysis):
+            detectedBPM = analysis.bpm
+            bpmConfidence = analysis.bpmConfidence
+            detectedKey = analysis.key
+            keyConfidence = analysis.keyConfidence
+            analysisError = nil
+        case .failure(let error):
+            analysisError = error.localizedDescription
+        }
+    }
+}
+
+public enum ArtistName {
+    /// A comparison key that ignores case, accents, punctuation and a leading "The".
+    public static func normalize(_ name: String) -> String {
+        let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+            .replacingOccurrences(of: "&", with: "and")
+        let base = folded.hasPrefix("the ") ? String(folded.dropFirst(4)) : folded
+        let key = String(base.unicodeScalars.filter(CharacterSet.alphanumerics.contains))
+        return key.isEmpty ? folded.trimmingCharacters(in: .whitespaces) : key
+    }
+
+    public static func withoutGuests(_ name: String) -> String {
+        guard let range = name.range(of: #"\s+[\(\[]?(feat\.?|ft\.?|featuring)\s"#,
+                                     options: [.regularExpression, .caseInsensitive]),
+              range.lowerBound > name.startIndex else { return name }
+        return String(name[..<range.lowerBound])
+    }
+}

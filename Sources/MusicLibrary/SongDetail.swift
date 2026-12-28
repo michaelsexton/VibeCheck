@@ -1,0 +1,276 @@
+import MusicCore
+import SwiftUI
+
+/// Everything about one song: what mixes with it, and what resembles it here and elsewhere.
+struct SongDetail: View {
+    @Environment(LibraryModel.self) private var library
+    @Environment(AccountsModel.self) private var accounts
+    @Environment(Player.self) private var player
+    let id: Track.ID
+    let showSong: (Track.ID) -> Void
+    let showElsewhere: (SimilarSong) -> Void
+    let showElsewhereArtist: (SimilarArtist) -> Void
+    let showArtist: (ArtistEntry.ID) -> Void
+
+    @AppStorage("mixHalfAndDouble") private var halfAndDouble = false
+    @State private var found = LibraryModel.Companions()
+    @State private var songs: SongReport?
+    @State private var artists: SimilarityReport?
+    @State private var showAllMatches = false
+    @State private var attempt = 0
+    @State private var error: String?
+
+    var body: some View {
+        if let track = library.track(id) {
+            // The header stays put; only the lists below it scroll.
+            VStack(spacing: 0) {
+                header(track).padding(.horizontal, 24).padding(.vertical, 16)
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        vibe(track)
+                        mixing(track)
+                        similarHere
+                        similarElsewhere
+                        similarArtists
+                    }
+                    .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .navigationTitle(track.title)
+            .navigationSubtitle(track.artist)
+            .task(id: "\(attempt) \(accounts.credentials.lastFM.apiKey)") { await load(track) }
+            .task(id: "\(library.revision) \(halfAndDouble) \(library.preferTags) \(songs != nil) \(artists != nil)") { await recompute() }
+        } else {
+            ContentUnavailableView("Song Not in Library", systemImage: "music.note", description: Text("It may have been moved or removed."))
+        }
+    }
+
+    // MARK: Loading
+
+    private func load(_ track: Track) async {
+        error = nil
+        let lastFM = accounts.credentials.lastFM, refresh = attempt > 0
+        let mbid = library.artists.first { $0.id == ArtistName.normalize(track.primaryArtist) }?.mbid
+        async let songReport = library.similarSongs(to: track, lastFM: lastFM, refresh: refresh)
+        async let artistReport = library.similarity(for: track.primaryArtist, mbid: mbid, lastFM: lastFM, refresh: refresh)
+        do {
+            songs = try await songReport
+            artists = try await artistReport
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    private func recompute() async {
+        guard let track = library.track(id) else { return }
+        let found = await library.companions(of: track, halfAndDouble: halfAndDouble, suggested: songs?.songs ?? [], artists: artists?.similar ?? [])
+        if !Task.isCancelled { self.found = found }
+    }
+
+    private func retry() {
+        songs = nil
+        artists = nil
+        attempt += 1
+    }
+
+    // MARK: Sections
+
+    private func header(_ track: Track) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            Button { player.track?.id == id ? player.toggle() : player.play(track) } label: {
+                Image(systemName: isPlaying(id) ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 44))
+            }
+            .buttonStyle(.plain).foregroundStyle(.tint)
+            .accessibilityLabel(isPlaying(id) ? "Pause" : "Play")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(track.title).font(.largeTitle.bold()).lineLimit(2).textSelection(.enabled).help(track.title)
+                Button(track.artist) { showArtist(ArtistName.normalize(track.primaryArtist)) }.buttonStyle(.link).font(.title3)
+                let about = [track.album, track.year.map(String.init), track.genre, time(track.duration)].compactMap { $0 }
+                Text(about.joined(separator: ", ")).foregroundStyle(.secondary)
+                OwnershipTag(isOwned: true).padding(.top, 4)
+            }
+            Spacer()
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                GridRow { Text("BPM").foregroundStyle(.secondary); BPMCell(track: track, preferTags: library.preferTags) }
+                GridRow { Text("Key").foregroundStyle(.secondary); KeyCell(track: track, preferTags: library.preferTags) }
+            }
+            .font(.title3)
+        }
+    }
+
+    private func vibe(_ track: Track) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                heading("Vibe")
+                Spacer()
+                AddToVibeMenu(songs: [track.id], library: library).fixedSize()
+            }
+            if let summary = library.vibes.summary(of: id, genre: track.genre) {
+                Text(summary).foregroundStyle(.secondary).textSelection(.enabled).help("Compared with the rest of your library")
+            } else if library.vibes.contains(id) {
+                Text("This compares songs with each other, so it needs at least \(VibeIndex.minimumSongs) that have been heard.").foregroundStyle(.secondary)
+            } else {
+                Text(!library.canHearVibes ? "This copy of the app was built without the model that hears vibes."
+                     : track.needsVibe ? "Waiting for this song to be heard, which happens while your Mac is plugged in and idle. Playing it moves it up the queue."
+                     : "This song’s vibe couldn’t be worked out.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func mixing(_ track: Track) -> some View {
+        let matches = found.matches
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                heading("Mixes well")
+                Spacer()
+                Toggle("Include half and double time", isOn: $halfAndDouble).toggleStyle(.checkbox)
+            }
+            if let bpm = track.bpm(preferTags: library.preferTags)?.value, let key = track.key(preferTags: library.preferTags)?.value {
+                Text("\(number(bpm * (1 - MixMatch.tempoRange)))–\(number(bpm * (1 + MixMatch.tempoRange))) BPM (±6%), in \(mixableKeys(key))")
+                    .foregroundStyle(.secondary)
+                if matches.isEmpty {
+                    Text("Nothing in your library is in this range.").foregroundStyle(.secondary)
+                }
+                ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
+                    SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
+                            note: match.relation.label, vibe: library.vibes.comparison(of: match.id, with: id), tempo: tempoLabel(match),
+                            open: { showSong(match.id) }, play: { play(match.track) })
+                }
+                if matches.count > 12 {
+                    Button(showAllMatches ? "Show Fewer" : "Show All \(matches.count)") { showAllMatches.toggle() }.buttonStyle(.link)
+                }
+            } else {
+                Text(track.needsAnalysis ? "Waiting for this song’s BPM and key to be found, which happens while your Mac is plugged in and idle. Playing it moves it up the queue." : "This song has no known BPM or key.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var similarHere: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading("Similar in your library")
+            Text("Matched by how songs sound, what listeners play together, and related artists.").foregroundStyle(.secondary)
+            if found.similar.isEmpty { Text("No similar songs found yet.").foregroundStyle(.secondary) }
+            ForEach(found.similar, id: \.track.id) { item in
+                SongRow(track: item.track, preferTags: library.preferTags, playing: isPlaying(item.track.id),
+                        note: item.reasons.map(\.rawValue).joined(separator: ", "), tempo: nil,
+                        open: { showSong(item.track.id) }, play: { play(item.track) })
+            }
+        }
+    }
+
+    private var similarElsewhere: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading("Similar songs elsewhere")
+            if let songs {
+                FailureNote(failures: songs.failures, retry: retry)
+                if found.elsewhere.isEmpty { Text("No suggestions for this song.").foregroundStyle(.secondary) }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], alignment: .leading, spacing: 10) {
+                    ForEach(found.elsewhere) { song in ElsewhereRow(song: song) { showElsewhere(song) } }
+                }
+            } else { waiting("Looking up similar songs…") }
+        }
+    }
+
+    private var similarArtists: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            heading("Similar artists")
+            if let artists {
+                FailureNote(failures: artists.failures, retry: retry)
+                if artists.similar.isEmpty { Text("No similar artists found.").foregroundStyle(.secondary) }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12)], alignment: .leading, spacing: 10) {
+                    ForEach(artists.similar.prefix(18)) { SimilarRow(artist: $0, select: showArtist, showElsewhere: showElsewhereArtist) }
+                }
+            } else { waiting("Looking up similar artists…") }
+        }
+    }
+
+    // MARK: Pieces
+
+    private func heading(_ text: String) -> some View { Text(text).font(.title2.bold()) }
+
+    @ViewBuilder private func waiting(_ text: String) -> some View {
+        if let error {
+            HStack { Text(error).foregroundStyle(.secondary); Button("Try Again", action: retry) }
+        } else {
+            HStack { ProgressView().controlSize(.small); Text(text).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func isPlaying(_ id: Track.ID) -> Bool { player.track?.id == id && player.isPlaying }
+    private func play(_ track: Track) { player.track?.id == track.id ? player.toggle() : player.play(track) }
+
+    private func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
+
+    private func mixableKeys(_ key: MusicalKey) -> String {
+        (0..<24).compactMap(MusicalKey.init(rawValue:))
+            .compactMap { other in KeyRelation(from: key, to: other).map { ($0, other.camelot) } }
+            .sorted { $0.0 < $1.0 }.map(\.1).formatted(.list(type: .or))
+    }
+
+    private func tempoLabel(_ match: MixMatch) -> String {
+        let change = match.tempoChange.formatted(.percent.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))
+        return match.isHalfOrDouble ? "\(change), half/double" : change
+    }
+}
+
+private struct SongRow: View {
+    let track: Track
+    let preferTags: Bool
+    let playing: Bool
+    let note: String
+    /// How its vibe compares with the page's song.
+    var vibe: String?
+    let tempo: String?
+    let open: () -> Void
+    let play: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: play) { Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 16) }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .accessibilityLabel(playing ? "Pause \(track.title)" : "Play \(track.title)")
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.title).lineLimit(1)
+                        Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(note)
+                        if let vibe { Text(vibe).help(vibe) }
+                    }
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 175, alignment: .leading)
+                    HStack(spacing: 6) {
+                        BPMCell(track: track, preferTags: preferTags)
+                        if let tempo { Text(tempo).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                    .frame(width: 130, alignment: .leading)
+                    KeyCell(track: track, preferTags: preferTags).frame(width: 125, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("Show song info")
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct ElsewhereRow: View {
+    let song: SimilarSong
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(song.title).fontWeight(.medium).lineLimit(1)
+                Text(song.artist).foregroundStyle(.secondary).lineLimit(1)
+                Text(song.sources.sorted().map(\.rawValue).joined(separator: ", ")).font(.caption).foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Show song info")
+    }
+}
