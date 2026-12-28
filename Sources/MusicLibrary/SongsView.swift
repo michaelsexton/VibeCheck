@@ -26,7 +26,7 @@ struct SongsView: View {
                                        description: Text("These folders have no MP3, AAC, ALAC, FLAC, WAV or AIFF files."))
             }
         }
-        .searchable(text: $library.searchText, prompt: "Title, artist, genre or key")
+        .searchable(text: $library.searchText, prompt: "Title, artist, genre, key or instrument")
         .toolbar {
             Menu(vibeTitle, systemImage: "waveform") {
                 ForEach(VibeScale.allCases, id: \.self) { scale in

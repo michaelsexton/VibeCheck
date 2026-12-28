@@ -2,15 +2,15 @@ import Foundation
 
 /// Decides what to work out about which songs first, since a large library takes many hours.
 public enum IdleQueue {
-    public enum Job: Sendable { case analysis, vibe }
+    public enum Job: Sendable { case analysis, instruments, vibe }
 
     public struct Batch: Equatable, Sendable {
         public let job: Job
         public let songs: [Track.ID]
     }
 
-    /// Everything still to be done. Songs that matter to the user get both their BPM and key and their
-    /// vibe before any others get either: examples of the user's own vibes, songs they've played, most
+    /// Everything still to be done. Songs that matter to the user get their BPM and key, instruments and
+    /// vibe before any others get theirs: examples of the user's own vibes, songs they've played, most
     /// recent first, and songs done before that need it again. Then come songs by artists they've
     /// played, and the rest. Leaving out unplayed songs only applies to vibes.
     public static func batches(_ tracks: some Collection<Track>, examples: Set<Track.ID>, vibesOfUnplayed: Bool) -> [Batch] {
@@ -36,10 +36,11 @@ public enum IdleQueue {
             Batch(job: job, songs: entries.filter(isIncluded).sorted { ($0.tier, $0.order, $0.id) < ($1.tier, $1.order, $1.id) }.map(\.id))
         }
         let analysis = tracks.filter(\.needsAnalysis).map { entry($0, doneBefore: $0.analysisVersion != nil) }
+        let instruments = tracks.filter(\.needsInstruments).map { entry($0, doneBefore: $0.instrumentsVersion != nil) }
         let vibes = tracks.filter(\.needsVibe).map { entry($0, doneBefore: $0.vibeVersion != nil) }
         return [
-            batch(.analysis, analysis) { $0.tier < 3 }, batch(.vibe, vibes) { $0.tier < 3 },
-            batch(.analysis, analysis) { $0.tier >= 3 }, batch(.vibe, vibes) { $0.tier >= 3 && vibesOfUnplayed },
+            batch(.analysis, analysis) { $0.tier < 3 }, batch(.instruments, instruments) { $0.tier < 3 }, batch(.vibe, vibes) { $0.tier < 3 },
+            batch(.analysis, analysis) { $0.tier >= 3 }, batch(.instruments, instruments) { $0.tier >= 3 }, batch(.vibe, vibes) { $0.tier >= 3 && vibesOfUnplayed },
         ].filter { !$0.songs.isEmpty }
     }
 

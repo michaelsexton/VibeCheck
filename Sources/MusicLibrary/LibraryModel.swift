@@ -292,6 +292,7 @@ final class LibraryModel {
             do {
                 switch batch.job {
                 case .analysis: try await analyze(batch.songs, store)
+                case .instruments: try await findInstruments(batch.songs, store)
                 // If the model doesn't work, it won't for the next batch either.
                 case .vibe: if problem == nil { try await hear(batch.songs, store) }
                 }
@@ -304,14 +305,26 @@ final class LibraryModel {
         if let problem { errorMessage = problem.localizedDescription }
     }
 
+    /// Leaves a couple of cores free so the Mac stays responsive.
+    private var cores: Int { max(1, ProcessInfo.processInfo.activeProcessorCount - 2) }
+
     private func analyze(_ songs: [Track.ID], _ store: LibraryStore) async throws {
-        // Leave a couple of cores free so the Mac stays responsive.
-        let cores = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
         try await process(songs, named: "Finding the BPM and key of", atOnce: cores, store: store) { url in
             let result: Result<AudioAnalysis, any Error>
             do { result = .success(try await AudioAnalyzer.analyze(url: url)) } catch { result = .failure(error) }
             if case .failure = result, !isInReach(url) { return Finding() }
             return Finding { $0.apply(result) }
+        }
+    }
+
+    private func findInstruments(_ songs: [Track.ID], _ store: LibraryStore) async throws {
+        try await process(songs, named: "Finding the instruments in", atOnce: cores, store: store) { url in
+            let instruments = try? await InstrumentFinder.instruments(in: url)
+            if instruments == nil, !isInReach(url) { return Finding() }
+            return Finding {
+                $0.instruments = instruments
+                $0.instrumentsVersion = InstrumentFinder.version
+            }
         }
     }
 
@@ -336,6 +349,7 @@ final class LibraryModel {
     /// Songs done so far, for Settings.
     var heardCount: Int { vibes.songCount }
     var analyzedCount: Int { tracks.values.count { !$0.needsAnalysis } }
+    var instrumentsCount: Int { tracks.values.count { !$0.needsInstruments } }
 
     // MARK: Edits
 
@@ -407,8 +421,8 @@ final class LibraryModel {
                 if !filter.allSatisfy({ vibes.isClearly(track.id, $0, high: $1) }) { return false }
                 guard !words.isEmpty else { return true }
                 let key = track.key(preferTags: preferTags)?.value
-                let text = [track.title, track.artist, track.album ?? "", track.genre ?? "", key?.camelot ?? "", key?.name ?? ""]
-                    .joined(separator: " ")
+                let text = ([track.title, track.artist, track.album ?? "", track.genre ?? "", key?.camelot ?? "", key?.name ?? ""]
+                    + (track.instruments ?? []).map(\.searchText)).joined(separator: " ")
                 return words.allSatisfy { text.localizedStandardContains($0) }
             }
             return (all, matches == shown ? nil : matches)

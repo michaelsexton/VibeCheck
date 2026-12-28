@@ -22,6 +22,7 @@ private struct GeneralSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
             Section("While your Mac is idle") {
                 LabeledContent("BPM and key found", value: "\(library.analyzedCount.formatted()) of \(library.trackCount.formatted())")
+                LabeledContent("Instruments found", value: "\(library.instrumentsCount.formatted()) of \(library.trackCount.formatted())")
                 if library.canHearVibes {
                     LabeledContent("Vibes heard", value: "\(library.heardCount.formatted()) of \(library.trackCount.formatted())")
                     Toggle("Hear the vibe of songs I haven’t played", isOn: $library.hearsUnplayed)

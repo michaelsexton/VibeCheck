@@ -30,6 +30,11 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     /// if it was never heard. What was heard is stored separately; see `VibeVectors`.
     public var vibeVersion: Int?
 
+    /// Clearly heard in the song. Nil if it hasn't been listened to or couldn't be.
+    public var instruments: [Instrument]?
+    /// The finder version that last processed this file, 0 if the file has changed since, or nil if still pending.
+    public var instrumentsVersion: Int?
+
     /// Plays in this app. Nil means never.
     public var playCount: Int?
     public var lastPlayed: Date?
@@ -60,6 +65,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     public var url: URL { URL(fileURLWithPath: path) }
     public var needsAnalysis: Bool { analysisVersion != AudioAnalyzer.version }
     public var needsVibe: Bool { vibeVersion != VibeListener.version }
+    public var needsInstruments: Bool { instrumentsVersion != InstrumentFinder.version }
 
     /// Takes over what the user did to an earlier version of the same file.
     public mutating func keepHistory(from old: Track) {
@@ -73,6 +79,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
         keyConfidence = old.keyConfidence
         analysisVersion = old.analysisVersion.map { _ in 0 }
         vibeVersion = old.vibeVersion.map { _ in 0 }
+        instruments = old.instruments
+        instrumentsVersion = old.instrumentsVersion.map { _ in 0 }
     }
 
     /// The artist this track is filed under: album artist where useful, without featured guests.

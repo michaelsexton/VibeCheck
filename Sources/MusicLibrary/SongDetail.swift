@@ -29,6 +29,7 @@ struct SongDetail: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         vibe(track)
+                        instruments(track)
                         mixing(track)
                         similarHere(track)
                         similarElsewhere
@@ -116,6 +117,21 @@ struct SongDetail: View {
                 Text(!library.canHearVibes ? "This copy of the app was built without the model that hears vibes."
                      : track.needsVibe ? "Waiting for this song to be heard, which happens while your Mac is plugged in and idle. Playing it moves it up the queue."
                      : "This song’s vibe couldn’t be worked out.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func instruments(_ track: Track) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading("Instruments")
+            if let found = track.instruments {
+                let names = found.map(\.name).formatted(.list(type: .and, width: .narrow))
+                Text(found.isEmpty ? "None that stand out." : names.prefix(1).uppercased() + names.dropFirst())
+                    .foregroundStyle(.secondary).textSelection(.enabled)
+                    .help("Recognized from the sound. Synths and samples can pass for real instruments, and quiet ones can be missed.")
+            } else {
+                Text(track.needsInstruments ? "Waiting for this song to be listened to, which happens while your Mac is plugged in and idle. Playing it moves it up the queue."
+                     : "This song’s instruments couldn’t be worked out.").foregroundStyle(.secondary)
             }
         }
     }

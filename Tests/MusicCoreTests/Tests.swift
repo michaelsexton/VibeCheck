@@ -1,5 +1,7 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
+import SoundAnalysis
 import Testing
 @testable import MusicCore
 
@@ -224,33 +226,36 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
 }
 
 @Test func idleQueue() {
-    /// `done` is the version that both jobs last ran at.
-    func song(_ path: String, artist: String, played: Double? = nil, done: (analysis: Int, vibe: Int)? = nil) -> Track {
+    /// `done` is the version that each job last ran at.
+    func song(_ path: String, artist: String, played: Double? = nil, done: (analysis: Int, instruments: Int, vibe: Int)? = nil) -> Track {
         var song = track(path, bpm: 100, key: "8A")
         song.artist = artist
         song.lastPlayed = played.map(Date.init(timeIntervalSince1970:))
         song.analysisVersion = done?.analysis
+        song.instrumentsVersion = done?.instruments
         song.vibeVersion = done?.vibe
         return song
     }
-    let now = (analysis: AudioAnalyzer.version, vibe: VibeListener.version)
+    let now = (analysis: AudioAnalyzer.version, instruments: InstrumentFinder.version, vibe: VibeListener.version)
     let songs = [
-        song("other", artist: "C"), song("same artist", artist: "B feat. D"), song("changed", artist: "E", done: (0, 0)),
+        song("other", artist: "C"), song("same artist", artist: "B feat. D"), song("changed", artist: "E", done: (0, 0, 0)),
         song("played", artist: "B", played: 1), song("played lately", artist: "B", played: 2), song("example", artist: "F"),
-        song("done", artist: "B", played: 3, done: now), song("unheard", artist: "G", played: 4, done: (now.analysis, 0)),
+        song("done", artist: "B", played: 3, done: now), song("unheard", artist: "G", played: 4, done: (now.analysis, now.instruments, 0)),
     ]
     let first = ["example", "played lately", "played", "changed"], last = ["same artist", "other"]
     let batches = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: true)
-    #expect(batches.map(\.job) == [.analysis, .vibe, .analysis, .vibe])
-    #expect(batches.map(\.songs) == [first, ["example", "unheard"] + first.dropFirst(), last, last])
-    // Leaving out unplayed songs still finds every song's BPM and key.
+    #expect(batches.map(\.job) == [.analysis, .instruments, .vibe, .analysis, .instruments, .vibe])
+    #expect(batches.map(\.songs) == [first, first, ["example", "unheard"] + first.dropFirst(), last, last, last])
+    // Leaving out unplayed songs still finds every song's BPM, key and instruments.
     let fewer = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: false)
-    #expect(fewer == Array(batches.prefix(3)))
+    #expect(fewer == Array(batches.prefix(5)))
     #expect(IdleQueue.batches([songs[6]], examples: [], vibesOfUnplayed: true).isEmpty)
 
     // A file that was edited keeps its history and results until it is done again.
-    var edited = track("done", bpm: nil, key: nil)
-    edited.keepHistory(from: songs[6])
+    var edited = track("done", bpm: nil, key: nil), old = songs[6]
+    old.instruments = [.saxophone]
+    edited.keepHistory(from: old)
+    #expect(edited.instruments == [.saxophone] && edited.instrumentsVersion == 0 && edited.needsInstruments)
     #expect(edited.lastPlayed == songs[6].lastPlayed && edited.detectedBPM == 100 && edited.detectedKey == songs[6].detectedKey)
     #expect(edited.vibeVersion == 0 && edited.needsVibe && edited.analysisVersion == 0 && edited.needsAnalysis)
 }
@@ -264,6 +269,31 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(groups.artists.map(\.name) == ["Air", "The Knife"] && groups.artists.map(\.trackCount) == [1, 2])
     #expect(groups.byArtist["knife"] == ["/m/1", "/m/2"] && groups.albums.map(\.tracks.count) == [2])
     #expect(groups.bySong[SongName.key(title: "Pass this on", artist: "The Knife")] == ["/m/1", "/m/2"])
+}
+
+@Test func instruments() throws {
+    // A solo in a tenth of the song is enough; one stray moment isn't, however sure.
+    let quiet = [Instrument: Double](), solo = [Instrument.saxophone: 0.9], stray = [Instrument.flute: 1.0]
+    let windows = Array(repeating: solo, count: 10) + [stray] + Array(repeating: quiet, count: 89)
+    #expect(InstrumentFinder.present(in: windows) == [.saxophone])
+    #expect(InstrumentFinder.present(in: [solo]) == [.saxophone] && InstrumentFinder.present(in: []).isEmpty)
+    // Every sound asked for is one the classifier knows.
+    let known = try Set(SNClassifySoundRequest(classifierIdentifier: .version1).knownClassifications)
+    #expect(Instrument.allCases.flatMap(\.sounds).filter { !known.contains($0) } == [])
+    // Songs saved before this existed still load.
+    let saved = try JSONEncoder().encode(track("a", bpm: 1, key: nil))
+    #expect(try JSONDecoder().decode(Track.self, from: saved).needsInstruments)
+}
+
+@Test func instrumentsInAFile() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100 * 7)!
+    buffer.frameLength = buffer.frameCapacity
+    try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    #expect(try await InstrumentFinder.instruments(in: url).isEmpty)
+    await #expect(throws: (any Error).self) { try await InstrumentFinder.instruments(in: url.appending(path: "missing")) }
 }
 
 @Test func shortClipsAreRepeated() {

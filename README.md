@@ -38,16 +38,27 @@ Camelot wheel, so keys that mix well have similar colors.
 
 ## Idle work
 
-BPM, key and vibe are worked out only while the app is open, the Mac is plugged in and nobody has used
+BPM, key, instruments and vibe are worked out only while the app is open, the Mac is plugged in and nobody has used
 it for five minutes (or its display is asleep). Work stops within a couple of seconds when someone
 returns. Examples in My Vibes come first, then songs you've played, then songs done before whose files
-have changed; these get BPM, key and vibe before any others. Next are songs by artists you've played,
+have changed; these get all of it before any others. Next are songs by artists you've played,
 then the rest in a fixed shuffle. Settings can leave out the vibes of those last two groups.
 
 Suggested songs and artists you don't have open a page of their own, tagged "Not in library", with details from
 MusicBrainz and Deezer and links to hear or buy them. "Open in" leads to the exact page;
 "Search" to a search. Only names and the services' own IDs are sent.
 Add to Wanted keeps them on a list in the sidebar.
+
+## Instruments
+
+The song page lists the instruments that stand out: guitar, piano, electric piano, organ, synth,
+saxophone, horns, strings, flute, and mallets or bells. The search box in Songs finds them too, also by
+"keys", "sax" or "brass". They come from the sound classifier built into macOS, which listens to the whole
+song on this Mac, at about four songs a second using five cores.
+
+Take it as a good guess. Thresholds were set by hand on a 360-song library, without a labelled test
+set. Synths and samples can pass for horns, strings or organ, and quiet parts can be missed. Bass guitar is
+left out because synth bass is mistaken for it, and drums because nearly every song has them.
 
 ## Vibe
 
