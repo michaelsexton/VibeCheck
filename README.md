@@ -26,6 +26,9 @@ Double-click a song to see it. "Mixes well" lists songs within ±6% of its BPM w
 same, the relative major/minor, or one step either way on the Camelot wheel. Similar songs combine
 how songs sound to CLAP (below) with ListenBrainz, Deezer and Last.fm suggestions.
 
+While a song is loaded, a player stays at the bottom of every view. Hide or show it with the toolbar
+button or ⌥⌘P; the music keeps playing.
+
 ## Idle work
 
 BPM, key and vibe are worked out only while the app is open, the Mac is plugged in and nobody has used

@@ -6,6 +6,7 @@ struct MusicLibraryApp: App {
     @State private var library = LibraryModel()
     @State private var accounts = AccountsModel()
     @State private var player = Player()
+    @AppStorage("showsPlayer") private var showsPlayer = true
 
     var body: some Scene {
         Window("Music Library", id: "main") {
@@ -20,6 +21,9 @@ struct MusicLibraryApp: App {
                 Button("Add Folders…") { library.chooseFolders() }.keyboardShortcut("o")
                 Button("Rescan Folders") { library.rescan() }.keyboardShortcut("r").disabled(library.folders.isEmpty)
             }
+            CommandGroup(after: .sidebar) {
+                Toggle("Show Player", isOn: $showsPlayer).keyboardShortcut("p", modifiers: [.command, .option])
+            }
         }
         Settings { SettingsView().environment(library).environment(accounts) }
     }
@@ -32,6 +36,7 @@ struct ContentView: View {
 
     @Environment(LibraryModel.self) private var library
     @Environment(Player.self) private var player
+    @AppStorage("showsPlayer") private var showsPlayer = true
     @State private var section: Section? = .songs
     @State private var artist: ArtistEntry.ID?
     @State private var albumFilter = ""
@@ -82,18 +87,30 @@ struct ContentView: View {
                         SongsView(showSong: { pages.append(.song($0)) }, showArtist: showArtist)
                     }
                 }
+                .withPlayer()
                 .navigationDestination(for: Page.self) { page in
-                    switch page {
-                    case .song(let id): SongDetail(id: id, showSong: { pages.append(.song($0)) }, showElsewhere: { pages.append(.elsewhereSong($0)) },
-                                                    showElsewhereArtist: { pages.append(.elsewhereArtist($0)) }, showArtist: showArtist).id(id)
-                    case .elsewhereSong(let song): ElsewhereSong(song: song, showSong: { pages.append(.song($0)) }, showArtist: showArtist).id(song)
-                    case .elsewhereArtist(let artist): ElsewhereArtist(artist: artist, showArtist: showArtist).id(artist)
-                    case .album(let id): AlbumDetail(id: id, showSong: { pages.append(.song($0)) }, showArtist: showArtist).id(id)
+                    Group {
+                        switch page {
+                        case .song(let id): SongDetail(id: id, showSong: { pages.append(.song($0)) }, showElsewhere: { pages.append(.elsewhereSong($0)) },
+                                                        showElsewhereArtist: { pages.append(.elsewhereArtist($0)) }, showArtist: showArtist).id(id)
+                        case .elsewhereSong(let song): ElsewhereSong(song: song, showSong: { pages.append(.song($0)) }, showArtist: showArtist).id(song)
+                        case .elsewhereArtist(let artist): ElsewhereArtist(artist: artist, showArtist: showArtist).id(artist)
+                        case .album(let id): AlbumDetail(id: id, showSong: { pages.append(.song($0)) }, showArtist: showArtist).id(id)
+                        }
                     }
+                    .withPlayer()
                 }
             }
             .onChange(of: section) { pages = [] }
-            .safeAreaInset(edge: .bottom, spacing: 0) { if player.track != nil { PlayerBar() } }
+        }
+        .toolbar {
+            if player.track != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(showsPlayer ? "Hide Player" : "Show Player", systemImage: "play.rectangle") { showsPlayer.toggle() }
+                        .symbolVariant(showsPlayer ? .fill : .none)
+                        .help(showsPlayer ? "Hide the player" : "Show the player")
+                }
+            }
         }
         .dropDestination(for: URL.self) { urls, _ in
             library.addFolders(urls)
@@ -154,6 +171,23 @@ private struct ProgressFooter: View {
         } else if library.isScanning {
             HStack { ProgressView().controlSize(.small); Text("Reading folders…") }
                 .font(.caption).foregroundStyle(.secondary).padding(12)
+        }
+    }
+}
+
+private extension View {
+    /// Every page carries the player itself: on the Mac an opened page replaces whatever surrounds the navigation stack.
+    func withPlayer() -> some View { modifier(WithPlayer()) }
+}
+
+private struct WithPlayer: ViewModifier {
+    @Environment(Player.self) private var player
+    @AppStorage("showsPlayer") private var showsPlayer = true
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if player.track != nil, showsPlayer { PlayerBar() }
         }
     }
 }
