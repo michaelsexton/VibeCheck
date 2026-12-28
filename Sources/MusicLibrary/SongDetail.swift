@@ -28,6 +28,7 @@ struct SongDetail: View {
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
+                        SongMap(track: track, preferTags: library.preferTags)
                         vibe(track)
                         instruments(track)
                         mixing(track)

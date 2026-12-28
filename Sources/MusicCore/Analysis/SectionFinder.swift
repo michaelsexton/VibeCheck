@@ -1,0 +1,179 @@
+import Accelerate
+import Foundation
+
+/// Where a song's tempo and key change, and what its waveform looks like.
+public struct SongSections: Codable, Equatable, Sendable {
+    public struct Tempo: Codable, Equatable, Sendable {
+        /// In seconds.
+        public var start: Double
+        public var bpm: Double
+        /// The range it wanders over, as when a band plays without a click.
+        public var slowest: Double, fastest: Double
+        public var wanders: Bool { fastest / slowest > 1.02 }
+    }
+    public struct Key: Codable, Equatable, Sendable {
+        public var start: Double
+        public var key: MusicalKey
+
+        public init(start: Double, key: MusicalKey) {
+            self.start = start
+            self.key = key
+        }
+    }
+
+    public var duration: Double
+    /// Loudness over time, each from 0 to 255.
+    public var waveform: [UInt8]
+    /// In order, covering the whole song. Empty if there is no beat or key to be found.
+    public var tempos: [Tempo]
+    public var keys: [Key]
+
+    /// Counts tempos in half or double time if that is closer to the song's known BPM.
+    public func counted(like bpm: Double?) -> SongSections {
+        let ends = tempos.dropFirst().map(\.start) + [duration]
+        guard let bpm, let main = zip(tempos, ends).max(by: { $0.1 - $0.0.start < $1.1 - $1.0.start })?.0.bpm else { return self }
+        let octave = pow(2, log2(bpm / main).rounded())
+        var result = self
+        for i in tempos.indices {
+            result.tempos[i].bpm *= octave
+            result.tempos[i].slowest *= octave
+            result.tempos[i].fastest *= octave
+        }
+        return result
+    }
+}
+
+/// Judges overlapping windows, finds the likeliest path through them, then keeps only the changes that
+/// hold up when each section is judged as a whole. The limits were tuned on songs with half of each
+/// shifted in pitch and speed; see README.
+public enum SectionFinder {
+    /// Bump when the algorithm changes so stored results are recomputed.
+    public static let version = 1
+    /// The whole song has to fit in memory.
+    public static let longest = 1800.0
+    static let rate = AudioAnalyzer.sampleRate
+    /// What is judged at a time, how often, and the shortest section worth telling apart.
+    static let window = 16.0, step = 4.0, shortest = 16.0
+
+    public static func find(in url: URL) async throws -> SongSections {
+        try find(in: try await AudioDecoder.decodeMono(url: url, sampleRate: rate, maxSeconds: longest))
+    }
+
+    /// `samples` must be mono at 22,050 Hz.
+    static func find(in samples: [Float]) throws -> SongSections {
+        guard samples.count > Int(rate * 5) else { throw AnalysisError.tooShort }
+        let rms = vDSP.rootMeanSquare(samples)
+        let leveled = rms > 1e-5 ? vDSP.multiply(0.1 / rms, samples) : samples
+        return SongSections(duration: Double(samples.count) / rate, waveform: waveform(samples),
+                            tempos: rms > 1e-5 ? tempos(TempoDetector.onsetEnvelope(leveled, sampleRate: rate)) : [],
+                            keys: rms > 1e-5 ? keys(KeyDetector.Notes(leveled, sampleRate: rate)) : [])
+    }
+
+    static func waveform(_ samples: [Float], bars: Int = 300) -> [UInt8] {
+        let levels = (0..<bars).map { i in vDSP.rootMeanSquare(samples[samples.count * i / bars..<samples.count * (i + 1) / bars]) }
+        guard let loudest = levels.max(), loudest > 1e-5 else { return levels.map { _ in 0 } }
+        return levels.map { UInt8($0 / loudest * 255) }
+    }
+
+    /// The cheapest way through the windows, where staying put is free and changing costs `change`.
+    /// `near` is how many states away counts as drifting instead, at `drift` each.
+    static func path(_ scores: [[Double]], change: Double, near: Int = 0, drift: Double = 0) -> [Int] {
+        guard var total = scores.first else { return [] }
+        var back: [[Int]] = []
+        for row in scores.dropFirst() {
+            let best = total.indices.max { total[$0] < total[$1] }!
+            var next = total, from = Array(total.indices)
+            for state in total.indices {
+                if total[best] - change > next[state] { next[state] = total[best] - change; from[state] = best }
+                for other in max(0, state - near)...min(total.count - 1, state + near) where other != state {
+                    let score = total[other] - drift * Double(abs(other - state))
+                    if score > next[state] { next[state] = score; from[state] = other }
+                }
+                next[state] += row[state]
+            }
+            back.append(from)
+            total = next
+        }
+        var path = [total.indices.max { total[$0] < total[$1] }!]
+        for from in back.reversed() { path.append(from[path.last!]) }
+        return path.reversed()
+    }
+
+    // MARK: Key
+
+    static func keys(_ notes: KeyDetector.Notes?) -> [SongSections.Key] {
+        guard let notes, let whole = notes.scores(0..<notes.count) else { return [] }
+        let perSecond = rate / Double(KeyDetector.hop)
+        let width = Int(window * perSecond), stride = Int(step * perSecond)
+        guard notes.count > width * 2 else { return [.init(start: 0, key: KeyDetector.result(whole).key)] }
+        func fit(_ range: Range<Int>) -> [Double] {
+            guard let scores = notes.scores(range) else { return [Double](repeating: 0, count: 24) }
+            let best = scores.max()!
+            return scores.map { max(-8, $0 - best) }
+        }
+        let count = (notes.count - width) / stride + 1
+        let path = path((0..<count).map { fit($0 * stride..<$0 * stride + width) }, change: 8)
+        // Each change happens in the middle of the window that first hears it.
+        var bounds = [0] + (1..<count).filter { path[$0] != path[$0 - 1] }.map { $0 * stride + width / 2 - stride / 2 } + [notes.count]
+        // Then judge each section as a whole, and drop the least convincing change until all convince.
+        while true {
+            let fits = zip(bounds, bounds.dropFirst()).map { fit($0..<$1) }
+            let keys = fits.map { KeyDetector.result($0).key }
+            let proof = (0..<fits.count - 1).map { i -> Double in
+                if Double(min(bounds[i + 1] - bounds[i], bounds[i + 2] - bounds[i + 1])) < shortest * perSecond { return 0 }
+                return min(-fits[i][keys[i + 1].rawValue], -fits[i + 1][keys[i].rawValue])
+            }
+            guard let weakest = proof.indices.min(by: { proof[$0] < proof[$1] }), proof[weakest] < 1.7 else {
+                return keys.enumerated().map { .init(start: $0 == 0 ? 0 : Double(bounds[$0]) / perSecond, key: $1) }
+            }
+            bounds.remove(at: weakest + 1)
+        }
+    }
+
+    // MARK: Tempo
+
+    static func tempos(_ onsets: [Float]) -> [SongSections.Tempo] {
+        let perSecond = rate / Double(TempoDetector.hop)
+        let width = min(onsets.count, Int(window * perSecond)), stride = Int(step * perSecond)
+        let rhythms = Swift.stride(from: 0, through: onsets.count - width, by: stride).map { start -> TempoDetector.Rhythm? in
+            let part = Array(onsets[start..<start + width]), mean = vDSP.mean(part)
+            return TempoDetector.Rhythm(part.map { $0 - mean }, fps: perSecond)
+        }
+        // 1% apart.
+        let grid = (0..<135).map { 55 * pow(1.01, Double($0)) }
+        let path = path(rhythms.map { rhythm in grid.map { rhythm?.score($0) ?? 0 } }, change: 2.5, near: 2, drift: 0.3)
+        guard !path.isEmpty else { return [] }
+        var bounds = [0] + (1..<path.count).filter { abs(path[$0] - path[$0 - 1]) > 2 } + [path.count]
+        /// Double and half time count as the same tempo.
+        func fit(_ rhythm: TempoDetector.Rhythm?, _ bpm: Double) -> Double {
+            guard let rhythm else { return 0 }
+            return [0.5, 1, 2].flatMap { octave in [0.99, 0.995, 1, 1.005, 1.01].map { rhythm.comb(bpm * octave * $0) } }.max()!
+        }
+        let exact = path.indices.map { rhythms[$0]?.refine(grid[path[$0]]) ?? 0 }
+        // Stretches without a steady beat say nothing about the tempo.
+        let clear = path.indices.filter { fit(rhythms[$0], exact[$0]) >= 0.8 }
+        while true {
+            let sections = zip(bounds, bounds.dropFirst()).map { start, end in clear.filter { (start..<end).contains($0) } }
+            let speeds = sections.map { $0.map { exact[$0] }.sorted() }
+            func mean(_ i: Int, _ j: Int) -> Double { sections[i].reduce(0) { $0 + fit(rhythms[$1], speeds[j][speeds[j].count / 2]) } / Double(sections[i].count) }
+            // The first and last windows also cover the song's ends.
+            func length(_ i: Int) -> Double { Double(bounds[i + 1] - bounds[i]) * step + (i == 0 ? window / 2 : 0) + (i == sections.count - 1 ? window / 2 : 0) }
+            let proof = (0..<sections.count - 1).map { i -> Double in
+                if min(sections[i].count, sections[i + 1].count) < 3 || min(length(i), length(i + 1)) < shortest { return 0 }
+                return min(mean(i, i) - mean(i, i + 1), mean(i + 1, i + 1) - mean(i + 1, i))
+            }
+            guard let weakest = proof.indices.min(by: { proof[$0] < proof[$1] }), proof[weakest] < 0.5 else {
+                let middles = speeds.map { $0.isEmpty ? 0 : $0[$0.count / 2] }
+                let main = middles[speeds.indices.max { speeds[$0].count < speeds[$1].count }!]
+                return speeds.indices.compactMap { i in
+                    guard middles[i] > 0 else { return nil }
+                    // Count half and double time the way the longest section is counted.
+                    let octave = pow(2, log2(main / middles[i]).rounded())
+                    return .init(start: i == 0 ? 0 : Double(bounds[i]) * step + window / 2 - step / 2, bpm: TempoDetector.rounded(middles[i] * octave),
+                                 slowest: speeds[i][speeds[i].count / 10] * octave, fastest: speeds[i][speeds[i].count * 9 / 10] * octave)
+                }
+            }
+            bounds.remove(at: weakest + 1)
+        }
+    }
+}

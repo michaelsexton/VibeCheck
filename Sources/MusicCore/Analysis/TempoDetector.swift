@@ -5,61 +5,85 @@ enum TempoDetector {
     struct Result { let bpm: Double; let confidence: Double }
 
     private static let frame = 1024
-    private static let hop = 256
+    static let hop = 256
 
     static func detect(_ samples: [Float], sampleRate: Double) -> Result? {
         let fps = sampleRate / Double(hop)
-        let onsets = onsetEnvelope(samples, sampleRate: sampleRate)
-        guard Double(onsets.count) > fps * 4 else { return nil }
+        guard let rhythm = Rhythm(onsetEnvelope(samples, sampleRate: sampleRate), fps: fps) else { return nil }
+        var best = (bpm: 0.0, score: -Double.infinity)
+        for bpm in stride(from: 55.0, through: 210.0, by: 0.25) {
+            let score = rhythm.score(bpm)
+            if score > best.score { best = (bpm, score) }
+        }
+        guard best.score > 0 else { return nil }
+        let exact = rhythm.refine(best.bpm)
+        return Result(bpm: rounded(exact), confidence: rhythm.confidence(exact))
+    }
 
-        var fftSize = 2
-        while fftSize < onsets.count * 2 { fftSize *= 2 }
-        var ac = RealFFT(size: fftSize).autocorrelation(of: onsets)
-        ac.removeLast(ac.count - onsets.count)
-        guard ac[0] > 0 else { return nil }
-        // Correct for fewer overlapping samples at long lags.
-        let zero = ac[0], n = Float(onsets.count)
-        for lag in ac.indices { ac[lag] = ac[lag] / zero * n / (n - Float(lag)) }
+    /// Most produced music sits on a whole-number tempo.
+    static func rounded(_ bpm: Double) -> Double {
+        let whole = bpm.rounded()
+        return abs(bpm - whole) < 0.12 ? whole : (bpm * 10).rounded() / 10
+    }
 
-        func value(_ lag: Double) -> Double {
+    /// How strongly a stretch of onsets repeats after any length of time.
+    struct Rhythm {
+        private var ac: [Float]
+        private let fps: Double
+
+        init?(_ onsets: [Float], fps: Double) {
+            guard Double(onsets.count) > fps * 4 else { return nil }
+            var fftSize = 2
+            while fftSize < onsets.count * 2 { fftSize *= 2 }
+            ac = RealFFT(size: fftSize).autocorrelation(of: onsets)
+            ac.removeLast(ac.count - onsets.count)
+            guard ac[0] > 0 else { return nil }
+            // Correct for fewer overlapping samples at long lags.
+            let zero = ac[0], n = Float(onsets.count)
+            for lag in ac.indices { ac[lag] = ac[lag] / zero * n / (n - Float(lag)) }
+            self.fps = fps
+        }
+
+        private func value(_ lag: Double) -> Double {
             let i = Int(lag)
             guard i + 1 < ac.count * 3 / 4 else { return 0 }
             let f = lag - Double(i)
             return Double(ac[i]) * (1 - f) + Double(ac[i + 1]) * f
         }
 
-        // Coarse search: a beat period also correlates at 2, 4 and 8 beats; including 8
-        // rules out the 4:3 errors that syncopated drums otherwise cause. The prior
-        // resolves half/double-time ambiguity toward the tempo people tend to tap.
-        var best = (bpm: 0.0, score: -Double.infinity)
-        for bpm in stride(from: 55.0, through: 210.0, by: 0.25) {
-            let lag = 60 * fps / bpm
-            let comb = value(lag) + 0.7 * value(2 * lag) + 0.7 * value(4 * lag) + value(8 * lag)
+        /// A beat period also correlates at 2, 4 and 8 beats; including 8 rules out the 4:3 errors
+        /// that syncopated drums otherwise cause. The prior resolves half/double-time ambiguity
+        /// toward the tempo people tend to tap.
+        func score(_ bpm: Double) -> Double {
             let octaves = log2(bpm / 110)
-            let score = comb * exp(-0.5 * pow(octaves / 0.75, 2))
-            if score > best.score { best = (bpm, score) }
+            return comb(bpm) * exp(-0.5 * pow(octaves / 0.75, 2))
         }
-        guard best.score > 0 else { return nil }
 
-        // Fine search: distant multiples pin the period down precisely.
-        var fine = (bpm: best.bpm, score: -Double.infinity)
-        for bpm in stride(from: best.bpm * 0.985, through: best.bpm * 1.015, by: 0.01) {
+        func comb(_ bpm: Double) -> Double {
             let lag = 60 * fps / bpm
-            var score = 0.0
-            for k in 1...32 { score += value(Double(k) * lag) }
-            if score > fine.score { fine = (bpm, score) }
+            return value(lag) + 0.7 * value(2 * lag) + 0.7 * value(4 * lag) + value(8 * lag)
         }
 
-        // Most produced music sits on a whole-number tempo.
-        let whole = fine.bpm.rounded()
-        let bpm = abs(fine.bpm - whole) < 0.12 ? whole : (fine.bpm * 10).rounded() / 10
-        let lag = 60 * fps / fine.bpm
-        let confidence = max(value(lag), value(2 * lag), value(4 * lag))
-        return Result(bpm: bpm, confidence: min(1, max(0, confidence)))
+        /// Distant multiples pin the period down precisely.
+        func refine(_ rough: Double) -> Double {
+            var fine = (bpm: rough, score: -Double.infinity)
+            for bpm in stride(from: rough * 0.985, through: rough * 1.015, by: 0.01) {
+                let lag = 60 * fps / bpm
+                var score = 0.0
+                for k in 1...32 { score += value(Double(k) * lag) }
+                if score > fine.score { fine = (bpm, score) }
+            }
+            return fine.bpm
+        }
+
+        func confidence(_ bpm: Double) -> Double {
+            let lag = 60 * fps / bpm
+            return min(1, max(0, max(value(lag), value(2 * lag), value(4 * lag))))
+        }
     }
 
     /// Spectral flux over log-spaced bands, with the local average removed.
-    private static func onsetEnvelope(_ samples: [Float], sampleRate: Double) -> [Float] {
+    static func onsetEnvelope(_ samples: [Float], sampleRate: Double) -> [Float] {
         guard samples.count > frame else { return [] }
         let fft = RealFFT(size: frame)
         let bandCount = 32

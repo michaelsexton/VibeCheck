@@ -1,9 +1,9 @@
 import SoundAnalysis
 
-/// An instrument that can be recognized in a full mix. Others, such as bass guitar, are too easily
+/// An instrument, the voice included, that can be recognized in a full mix. Others, such as bass guitar, are too easily
 /// confused with synths, and drums are in nearly everything.
 public enum Instrument: String, Codable, CaseIterable, Sendable {
-    case guitar, piano, electricPiano, organ, synth, saxophone, horns, strings, flute, mallets
+    case vocals, guitar, piano, electricPiano, organ, synth, saxophone, horns, strings, flute, mallets
 
     public var name: String {
         switch self {
@@ -13,9 +13,14 @@ public enum Instrument: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// What a search finds it by.
-    public var searchText: String {
+    /// Whether a word in a search means it. Only the starts of words count, so "ice" doesn't find every voice.
+    public func matches(_ word: String) -> Bool {
+        searchText.split(separator: " ").contains { $0.range(of: word, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+
+    private var searchText: String {
         switch self {
+        case .vocals: "vocals voice singing"
         case .piano, .electricPiano, .organ: "\(name) keys keyboard"
         case .synth: "synth synthesizer keys keyboard"
         case .horns: "horns brass trumpet trombone"
@@ -28,6 +33,7 @@ public enum Instrument: String, Codable, CaseIterable, Sendable {
     /// What macOS's sound classifier calls it.
     var sounds: [String] {
         switch self {
+        case .vocals: ["singing", "choir_singing", "rapping"]
         case .guitar: ["guitar", "electric_guitar", "acoustic_guitar"]
         case .piano: ["piano"]
         case .electricPiano: ["electric_piano"]
@@ -44,6 +50,7 @@ public enum Instrument: String, Codable, CaseIterable, Sendable {
     /// How sure the classifier must be, chosen by comparing songs whose instruments are known.
     var threshold: Double {
         switch self {
+        case .vocals: 0.3
         case .flute: 0.5
         case .saxophone, .horns, .strings: 0.55
         case .guitar, .piano, .electricPiano, .organ: 0.6
@@ -56,7 +63,7 @@ public enum Instrument: String, Codable, CaseIterable, Sendable {
 /// Recognizes instruments with the sound classifier built into macOS.
 public enum InstrumentFinder {
     /// Bump when the instruments or thresholds change so stored results are recomputed.
-    public static let version = 1
+    public static let version = 2
 
     /// Listens to the whole song, since a solo may come only once.
     public static func instruments(in url: URL) async throws -> [Instrument] {

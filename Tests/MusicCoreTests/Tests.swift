@@ -31,6 +31,23 @@ func detectsTempo(bpm: Double) throws {
     #expect(minor.key?.name == "A minor")
 }
 
+@Test func findsWhereTempoAndKeyChange() throws {
+    let slow = song(bpm: 120, chords: [[57, 60, 64], [62, 65, 69], [64, 67, 71], [57, 60, 64]], seconds: 48)
+    let fast = song(bpm: 132, chords: [[62, 66, 69], [67, 71, 74], [69, 73, 76], [62, 66, 69]], seconds: 48)
+    let both = try SectionFinder.find(in: slow + fast)
+    #expect(both.tempos.map { $0.bpm.rounded() } == [120, 132])
+    try #require(both.keys.map(\.key.name) == ["A minor", "D major"])
+    // Changes can only be placed to within half of what is judged at a time.
+    #expect(abs(both.tempos[1].start - 48) < SectionFinder.window / 2 && abs(both.keys[1].start - 48) < SectionFinder.window / 2)
+    #expect(abs(both.duration - 96) < 0.1 && both.waveform.count == 300)
+    #expect(both.counted(like: 61).tempos.map { $0.bpm.rounded() } == [60, 66] && both.counted(like: nil) == both)
+    #expect(try JSONDecoder().decode(SongSections.self, from: JSONEncoder().encode(both)) == both)
+    let steady = try SectionFinder.find(in: slow)
+    #expect(steady.tempos.count == 1 && steady.keys.count == 1 && !steady.tempos[0].wanders)
+    let silence = try SectionFinder.find(in: [Float](repeating: 0, count: 22050 * 60))
+    #expect(silence.tempos.isEmpty && silence.keys.isEmpty && silence.waveform.allSatisfy { $0 == 0 })
+}
+
 @Test func silenceAndShortClipsAreHandled() throws {
     #expect(try AudioAnalyzer.analyze(samples: .init(repeating: 0, count: 22050 * 10)).bpm == nil)
     #expect(throws: AnalysisError.self) { try AudioAnalyzer.analyze(samples: .init(repeating: 0, count: 100)) }
@@ -277,6 +294,9 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let windows = Array(repeating: solo, count: 10) + [stray] + Array(repeating: quiet, count: 89)
     #expect(InstrumentFinder.present(in: windows) == [.saxophone])
     #expect(InstrumentFinder.present(in: [solo]) == [.saxophone] && InstrumentFinder.present(in: []).isEmpty)
+    func named(_ word: String) -> [Instrument] { Instrument.allCases.filter { $0.matches(word) } }
+    #expect(named("Voice") == [.vocals] && named("sax") == [.saxophone] && named("ice").isEmpty)
+    #expect(named("keys") == [.piano, .electricPiano, .organ, .synth])
     // Every sound asked for is one the classifier knows.
     let known = try Set(SNClassifySoundRequest(classifierIdentifier: .version1).knownClassifications)
     #expect(Instrument.allCases.flatMap(\.sounds).filter { !known.contains($0) } == [])

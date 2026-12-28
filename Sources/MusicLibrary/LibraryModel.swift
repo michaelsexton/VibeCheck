@@ -338,6 +338,20 @@ final class LibraryModel {
         }
     }
 
+    /// Where a song's tempo and key change. Worked out when first asked for, then kept.
+    func sections(of track: Track) async throws -> SongSections {
+        guard track.duration <= SectionFinder.longest else { throw SongTooLong() }
+        let key = "sections \(SectionFinder.version) \(track.modified.timeIntervalSince1970) \(track.path)"
+        if let known = try? await store?.cached(SongSections.self, key: key, maxAge: .infinity) { return known }
+        let sections = try await SectionFinder.find(in: track.url)
+        try? await store?.cache(sections, key: key)
+        return sections
+    }
+
+    private struct SongTooLong: LocalizedError {
+        var errorDescription: String? { "Songs over \(Int(SectionFinder.longest / 60)) minutes aren’t checked for changes." }
+    }
+
     func recordPlay(of id: Track.ID) {
         guard var track = tracks[id] else { return }
         track.playCount = (track.playCount ?? 0) + 1
@@ -402,7 +416,9 @@ final class LibraryModel {
 
     private func updateList() async {
         let tracks = tracks, version = tracksVersion, preferTags = preferTags, vibes = vibes, filter = vibeFilter, shown = visibleTracks
-        let words = searchText.split(separator: " ").map(String.init)
+        let words = searchText.split(separator: " ").map { word in
+            (text: String(word), instruments: Instrument.allCases.filter { $0.matches(String(word)) })
+        }
         let order = sortOrder.map { comparator in
             var comparator = comparator
             comparator.preferTags = preferTags
@@ -421,9 +437,11 @@ final class LibraryModel {
                 if !filter.allSatisfy({ vibes.isClearly(track.id, $0, high: $1) }) { return false }
                 guard !words.isEmpty else { return true }
                 let key = track.key(preferTags: preferTags)?.value
-                let text = ([track.title, track.artist, track.album ?? "", track.genre ?? "", key?.camelot ?? "", key?.name ?? ""]
-                    + (track.instruments ?? []).map(\.searchText)).joined(separator: " ")
-                return words.allSatisfy { text.localizedStandardContains($0) }
+                let text = [track.title, track.artist, track.album ?? "", track.genre ?? "", key?.camelot ?? "", key?.name ?? ""]
+                    .joined(separator: " ")
+                return words.allSatisfy { word in
+                    text.localizedStandardContains(word.text) || word.instruments.contains { track.instruments?.contains($0) == true }
+                }
             }
             return (all, matches == shown ? nil : matches)
         }.value

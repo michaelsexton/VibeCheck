@@ -5,6 +5,7 @@ song, and finds similar artists. It never changes your music files.
 
     scripts/build-app.sh     # builds "build/Music Library.app"
     scripts/test.sh          # runs the tests
+    swift scripts/make-icon.swift   # redraws the app icon after editing that script
 
 Needs macOS 14 and the Xcode Command Line Tools; full Xcode is not required.
 
@@ -49,11 +50,22 @@ MusicBrainz and Deezer and links to hear or buy them. "Open in" leads to the exa
 "Search" to a search. Only names and the services' own IDs are sent.
 Add to Wanted keeps them on a list in the sidebar.
 
+## Tempo and key through a song
+
+The song page draws the waveform, colored by key, with the BPM above it and the key below it wherever
+they change. This is worked out when you first open a song's page, usually in under a second, and then
+kept. It isn't done for songs over 30 minutes.
+
+It was checked by raising or lowering the pitch and speed of the second half of 180 songs by one to three
+semitones: 89% of the tempo changes were found and 54% of the key changes, usually within
+four seconds. Untouched, 4 of those songs were said to change key and one tempo ("Welcome to the Jungle", which
+does). It would rather miss a change than invent one, and sections under 16 seconds are left out.
+
 ## Instruments
 
-The song page lists the instruments that stand out: guitar, piano, electric piano, organ, synth,
+The song page lists the instruments that stand out: vocals, guitar, piano, electric piano, organ, synth,
 saxophone, horns, strings, flute, and mallets or bells. The search box in Songs finds them too, also by
-"keys", "sax" or "brass". They come from the sound classifier built into macOS, which listens to the whole
+"singing", "keys", "sax" or "brass". They come from the sound classifier built into macOS, which listens to the whole
 song on this Mac, at about four songs a second using five cores.
 
 Take it as a good guess. Thresholds were set by hand on a 360-song library, without a labelled test
