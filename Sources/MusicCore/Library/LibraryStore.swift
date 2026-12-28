@@ -28,6 +28,7 @@ public actor LibraryStore {
             CREATE TABLE IF NOT EXISTS tracks (path TEXT PRIMARY KEY, data BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS vectors (path TEXT PRIMARY KEY, version INTEGER NOT NULL, data BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS vibes (id TEXT PRIMARY KEY, data BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS wanted (id TEXT PRIMARY KEY, data BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, data BLOB NOT NULL, saved REAL NOT NULL);
             """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else {
@@ -120,6 +121,18 @@ public actor LibraryStore {
     }
 
     public func deleteVibe(_ id: CustomVibe.ID) throws { try run("DELETE FROM vibes WHERE id = ?", [.text(id.uuidString)]) }
+
+    /// Newest first.
+    public func wanted() throws -> [Wanted] {
+        try query("SELECT data FROM wanted") { try? JSONDecoder().decode(Wanted.self, from: Self.blob($0, 0)) }
+            .compactMap { $0 }.sorted { $0.added > $1.added }
+    }
+
+    public func save(_ wanted: Wanted) throws {
+        try run("INSERT OR REPLACE INTO wanted VALUES (?, ?)", [.text(wanted.id), .blob(JSONEncoder().encode(wanted))])
+    }
+
+    public func deleteWanted(_ id: Wanted.ID) throws { try run("DELETE FROM wanted WHERE id = ?", [.text(id)]) }
 
     public func cached<T: Decodable & Sendable>(_ type: T.Type, key: String, maxAge: TimeInterval) throws -> T? {
         try query("SELECT data FROM cache WHERE key = ? AND saved > ?",

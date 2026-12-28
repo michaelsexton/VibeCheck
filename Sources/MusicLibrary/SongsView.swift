@@ -99,12 +99,12 @@ extension Track {
         }
     }
 
-    func keyLabel(preferTags: Bool) -> (camelot: String, name: String, isUnsure: Bool, help: String)? {
+    func keyLabel(preferTags: Bool) -> (camelot: String, color: NSColor, name: String, isUnsure: Bool, help: String)? {
         key(preferTags: preferTags).map { key in
             let unsure = key.source == .detected && (keyConfidence ?? 0) < Self.sureEnough
             let help = key.source == .tag ? "From the file’s tags" + (detectedKey.map { " (detected: \($0.name))" } ?? "")
                 : unsure ? "Detected from the audio, but it’s a close call" : "Detected from the audio"
-            return (key.value.camelot, key.value.name + (unsure ? " ?" : ""), unsure, help)
+            return (key.value.camelot, .camelot[key.value.camelotNumber - 1], key.value.name + (unsure ? " ?" : ""), unsure, help)
         }
     }
 
@@ -130,13 +130,15 @@ struct BPMCell: View {
 }
 
 struct KeyCell: View {
+    @Environment(\.backgroundProminence) private var prominence
     let track: Track
     let preferTags: Bool
 
     var body: some View {
         if let key = track.keyLabel(preferTags: preferTags) {
             HStack(spacing: 6) {
-                Text(key.camelot).monospacedDigit().fontWeight(.medium).fixedSize().frame(minWidth: 28, alignment: .leading)
+                Text(key.camelot).monospacedDigit().fontWeight(.medium).fixedSize()
+                    .foregroundStyle(prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(Color(nsColor: key.color))).frame(minWidth: 28, alignment: .leading)
                 Text(key.name).foregroundStyle(.secondary)
             }
             .opacity(key.isUnsure ? 0.6 : 1).help(key.help)

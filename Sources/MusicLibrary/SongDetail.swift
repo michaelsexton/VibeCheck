@@ -37,6 +37,7 @@ struct SongDetail: View {
                     .padding(24).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            .colored(by: ArtSource([track]))
             .navigationTitle(track.title)
             .navigationSubtitle(track.artist)
             .task(id: "\(attempt) \(accounts.credentials.lastFM.apiKey)") { await load(track) }
@@ -78,6 +79,7 @@ struct SongDetail: View {
 
     private func header(_ track: Track) -> some View {
         HStack(alignment: .top, spacing: 16) {
+            Cover(source: ArtSource([track])).frame(width: 96, height: 96)
             Button { player.toggle(track, in: library.visibleTracks) } label: {
                 Image(systemName: isPlaying(id) ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 44))
             }
@@ -85,7 +87,7 @@ struct SongDetail: View {
             .accessibilityLabel(isPlaying(id) ? "Pause" : "Play")
             VStack(alignment: .leading, spacing: 4) {
                 Text(track.title).font(.largeTitle.bold()).lineLimit(2).textSelection(.enabled).help(track.title)
-                Button(track.artist) { showArtist(ArtistName.normalize(track.primaryArtist)) }.buttonStyle(.link).font(.title3)
+                Button(track.artist) { showArtist(ArtistName.normalize(track.primaryArtist)) }.buttonStyle(TintedLink()).font(.title3)
                 let about = [track.album, track.year.map(String.init), track.genre, time(track.duration)].compactMap { $0 }
                 Text(about.joined(separator: ", ")).foregroundStyle(.secondary)
                 OwnershipTag(isOwned: true).padding(.top, 4)
@@ -138,7 +140,7 @@ struct SongDetail: View {
                             open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
                 }
                 if matches.count > 12 {
-                    Button(showAllMatches ? "Show Fewer" : "Show All \(matches.count)") { showAllMatches.toggle() }.buttonStyle(.link)
+                    Button(showAllMatches ? "Show Fewer" : "Show All \(matches.count)") { showAllMatches.toggle() }.buttonStyle(TintedLink())
                 }
             } else {
                 Text(track.needsAnalysis ? "Waiting for this song’s BPM and key to be found, which happens while your Mac is plugged in and idle. Playing it moves it up the queue." : "This song has no known BPM or key.")
@@ -258,18 +260,23 @@ private struct SongRow: View {
 }
 
 private struct ElsewhereRow: View {
+    @Environment(LibraryModel.self) private var library
     let song: SimilarSong
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(song.title).fontWeight(.medium).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(song.title).fontWeight(.medium).lineLimit(1)
+                    if library.isWanted(.song(song)) { WantedMark() }
+                }
                 Text(song.artist).foregroundStyle(.secondary).lineLimit(1)
                 Text(song.sources.sorted().map(\.rawValue).joined(separator: ", ")).font(.caption).foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help("Show song info")
+        .contextMenu { WantedButton(item: .song(song), library: library) }
     }
 }

@@ -173,6 +173,8 @@ struct SimilarRow: View {
                         if owned {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                                 .accessibilityLabel("In your library")
+                        } else if library.isWanted(.artist(artist)) {
+                            WantedMark()
                         }
                     }
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -183,6 +185,7 @@ struct SimilarRow: View {
         }
         .buttonStyle(.plain)
         .help(owned ? "Show in your library" : "Show artist info")
+        .contextMenu { WantedButton(item: .artist(artist), library: library) }
     }
 
     private var detail: String {

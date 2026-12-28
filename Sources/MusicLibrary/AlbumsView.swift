@@ -1,4 +1,3 @@
-import ImageIO
 import MusicCore
 import SwiftUI
 
@@ -37,7 +36,7 @@ private struct AlbumTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Cover(album: album).padding(.bottom, 4)
+            Cover(source: ArtSource(album.tracks)).padding(.bottom, 4)
             Text(album.title).fontWeight(.medium).lineLimit(1)
             Text(album.artist).foregroundStyle(.secondary).lineLimit(1)
         }
@@ -77,6 +76,8 @@ struct AlbumDetail: View {
                     if let id = ids.first { showSong(id) }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .colored(by: ArtSource(album.tracks))
             .navigationTitle(album.title)
             .navigationSubtitle(album.artist)
         } else {
@@ -86,13 +87,13 @@ struct AlbumDetail: View {
 
     private func header(_ album: Album) -> some View {
         HStack(spacing: 20) {
-            Cover(album: album).frame(width: 120, height: 120)
+            Cover(source: ArtSource(album.tracks)).frame(width: 120, height: 120)
             VStack(alignment: .leading, spacing: 4) {
                 Text(album.title).font(.largeTitle.bold()).lineLimit(2).textSelection(.enabled).help(album.title)
                 if album.isCompilation {
                     Text(album.artist).font(.title3)
                 } else {
-                    Button(album.artist) { showArtist(ArtistName.normalize(album.artist)) }.buttonStyle(.link).font(.title3)
+                    Button(album.artist) { showArtist(ArtistName.normalize(album.artist)) }.buttonStyle(TintedLink()).font(.title3)
                 }
                 let count = album.tracks.count
                 let length = Duration.seconds(album.duration).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
@@ -105,59 +106,7 @@ struct AlbumDetail: View {
                 Label(!current ? "Play Album" : player.isPlaying ? "Pause" : "Resume",
                       systemImage: current && player.isPlaying ? "pause.fill" : "play.fill")
             }
-            .buttonStyle(.borderedProminent).controlSize(.large).fixedSize()
+            .buttonStyle(.borderedProminent).controlSize(.large).fixedSize().filledArtTint()
         }
-    }
-}
-
-private struct Cover: View {
-    let album: Album
-    @State private var image: CGImage?
-
-    var body: some View {
-        Rectangle().fill(.quaternary)
-            .overlay {
-                if let image {
-                    Image(decorative: image, scale: 1).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.tertiary)
-                }
-            }
-            .aspectRatio(1, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .task(id: album.tracks.map(\.path)) { image = await CoverLoader.shared.image(for: album) }
-            .accessibilityHidden(true)
-    }
-}
-
-/// Reads covers from the files' tags, keeping small copies of recent ones in memory.
-@MainActor private final class CoverLoader {
-    static let shared = CoverLoader()
-    private let cache = NSCache<NSString, CGImage>()
-
-    init() { cache.countLimit = 500 }
-
-    func image(for album: Album) async -> CGImage? {
-        // Includes the dates so that an edited cover is picked up.
-        let key = "\(album.id)\n\(album.tracks.map { "\($0.path)\($0.modified.timeIntervalSince1970)" }.hashValue)" as NSString
-        if let image = cache.object(forKey: key) { return image }
-        // A miss isn't kept: the file may only be out of reach for now.
-        guard let image = await Self.load(album.tracks.map(\.url)) else { return nil }
-        cache.setObject(image, forKey: key)
-        return image
-    }
-
-    private nonisolated static func load(_ urls: [URL]) async -> CGImage? {
-        for url in urls {
-            if Task.isCancelled { return nil }
-            if let data = await TagReader.artwork(for: url), let image = thumbnail(data) { return image }
-        }
-        return nil
-    }
-
-    private nonisolated static func thumbnail(_ data: Data) -> CGImage? {
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 440,
-                                        kCGImageSourceCreateThumbnailWithTransform: true]
-        return CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
     }
 }

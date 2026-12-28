@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import MusicCore
@@ -128,6 +129,17 @@ func detectsTempo(bpm: Double) throws {
     try await store.save(vibe)
     #expect(try await store.vibes() == [vibe])
     try await store.deleteVibe(vibe.id)
+    let wantedSong = Wanted(.song(SimilarSong(title: "Roads", artist: "Portishead", sources: [.deezer])), added: Date(timeIntervalSince1970: 1))
+    var wantedArtist = Wanted(.artist(SimilarArtist(name: "Portishead", sources: [.listenBrainz])), added: Date(timeIntervalSince1970: 2))
+    try await store.save(wantedSong)
+    try await store.save(wantedArtist)
+    wantedArtist.imageURL = URL(string: "https://example.com/a.jpg")
+    try await store.save(wantedArtist)
+    #expect(try await store.wanted() == [wantedArtist, wantedSong])
+    // The same song suggested by another service is the same wish.
+    #expect(Wanted.Item.song(SimilarSong(title: "Roads", artist: "Portishead", sources: [.lastFM])).id == wantedSong.id)
+    try await store.deleteWanted(wantedArtist.id)
+    #expect(try await store.wanted() == [wantedSong])
     #expect(try await store.vibes().isEmpty)
     try await store.deleteTracks([track.path])
     #expect(try await store.tracks().isEmpty)
@@ -337,4 +349,38 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(albums[1].tracks.map(\.path) == ["/m/1.mp3", "/m/2.mp3", "/m/10.mp3", "/m/x.mp3"])
     #expect(albums[3].tracks.map(\.path) == ["/c/CD1/1.mp3", "/c/CD1/2.mp3", "/c/CD 2/1.mp3"])
     #expect(albums[4].title == "Tagged" && albums[4].isCompilation && albums[4].duration == 120)
+}
+
+@Test func artColors() throws {
+    /// Vertical stripes with these widths.
+    func cover(_ stripes: [(RGB, Int)]) -> CGImage {
+        let context = CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        var x = 0
+        for (color, width) in stripes {
+            context.setFillColor(CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1))
+            context.fill([CGRect(x: x, y: 0, width: width, height: 100)])
+            x += width
+        }
+        return context.makeImage()!
+    }
+    let navy = RGB(red: 0.05, green: 0.1, blue: 0.4), orange = RGB(red: 0.9, green: 0.5, blue: 0.1), gray = RGB(red: 0.5, green: 0.5, blue: 0.5)
+    let two = try #require(ArtColors(cover([(navy, 70), (gray, 10), (orange, 20)])))
+    #expect(two.main.blue > two.main.red && two.second.red > two.second.blue)
+    // Yellow would turn brown as text on white, so the blue is used instead.
+    let sunny = try #require(ArtColors(cover([(RGB(red: 1, green: 0.85, blue: 0), 70), (RGB(red: 0.1, green: 0.2, blue: 0.9), 30)])))
+    #expect(sunny.main.red > sunny.main.blue && sunny.accent(dark: false).blue > sunny.accent(dark: false).red)
+    // A small patch on a black cover still counts, and a cover with one color uses it twice.
+    let one = try #require(ArtColors(cover([(.black, 95), (orange, 5)])))
+    #expect(one.main.red > one.main.blue && one.second == one.main)
+    #expect(ArtColors(cover([(.black, 40), (gray, 30), (.white, 30)])) == nil)
+
+    for place in 0..<12 {
+        let color = RGB(hue: Double(place) / 12, saturation: 1, brightness: 1)
+        for dark in [true, false] {
+            let page = RGB.background(dark: dark)
+            #expect(color.readable(on: [page]).contrast(with: page) >= 4.5)
+        }
+    }
+    #expect(RGB(hue: 1.0 / 3, saturation: 1, brightness: 1) == RGB(red: 0, green: 1, blue: 0))
 }

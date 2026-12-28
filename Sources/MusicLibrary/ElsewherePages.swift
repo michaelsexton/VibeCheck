@@ -17,7 +17,7 @@ struct ElsewhereSong: View {
                       failures: info?.failures ?? [:], isComplete: isComplete, retry: { isComplete = false; attempt += 1 }) {
             let artist = ArtistName.normalize(ArtistName.withoutGuests(song.artist))
             if library.contains(artistID: artist) {
-                Button(song.artist) { showArtist(artist) }.buttonStyle(.link).font(.title3).help("Show in your library")
+                Button(song.artist) { showArtist(artist) }.buttonStyle(TintedLink()).font(.title3).help("Show in your library")
             } else {
                 Text(song.artist).font(.title3).textSelection(.enabled)
             }
@@ -26,11 +26,13 @@ struct ElsewhereSong: View {
             let copy = library.ownCopy(of: song)
             HStack(spacing: 10) {
                 OwnershipTag(isOwned: copy != nil)
-                if let copy { Button("Show Your Copy") { showSong(copy) }.buttonStyle(.link) }
+                if let copy { Button("Show Your Copy") { showSong(copy) }.buttonStyle(TintedLink()) }
+                WantedButton(item: .song(song), library: library, imageURL: info?.coverURL)
             }
             .padding(.top, 4)
         }
         .navigationSubtitle(song.artist)
+        .onChange(of: info?.coverURL) { library.addImage(info?.coverURL, to: .song(song)) }
         .task(id: attempt) {
             guard let found = try? await library.info(for: song, refresh: attempt > 0, early: { if !isComplete { info = $0 } }) else { return }
             info = found
@@ -69,11 +71,13 @@ struct ElsewhereArtist: View {
             let isOwned = library.contains(artistID: artist.id)
             HStack(spacing: 10) {
                 OwnershipTag(isOwned: isOwned)
-                if isOwned { Button("Show in Your Library") { showArtist(artist.id) }.buttonStyle(.link) }
+                if isOwned { Button("Show in Your Library") { showArtist(artist.id) }.buttonStyle(TintedLink()) }
+                WantedButton(item: .artist(artist), library: library, imageURL: info?.imageURL)
             }
             .padding(.top, 4)
         }
         .navigationSubtitle("Artist")
+        .onChange(of: info?.imageURL) { library.addImage(info?.imageURL, to: .artist(artist)) }
         .task(id: attempt) {
             guard let found = try? await library.info(for: artist, refresh: attempt > 0, early: { if !isComplete { info = $0 } }) else { return }
             info = found
@@ -109,12 +113,7 @@ private struct ElsewherePage<Header: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 16) {
-                AsyncImage(url: image) { $0.resizable().scaledToFill() } placeholder: {
-                    Rectangle().fill(.quaternary).overlay {
-                        Image(systemName: isRound ? "music.mic" : "music.note").font(.largeTitle).foregroundStyle(.tertiary)
-                    }
-                }
-                .frame(width: 96, height: 96).clipShape(RoundedRectangle(cornerRadius: isRound ? 48 : 6)).accessibilityHidden(true)
+                Cover(source: ArtSource(image), symbol: isRound ? "music.mic" : "music.note", corners: isRound ? 48 : 6).frame(width: 96, height: 96)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.largeTitle.bold()).lineLimit(2).textSelection(.enabled).help(title)
                     header
@@ -132,6 +131,7 @@ private struct ElsewherePage<Header: View>: View {
                 .padding(24).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .colored(by: ArtSource(image))
         .navigationTitle(title)
     }
 
@@ -162,8 +162,8 @@ private struct ElsewherePage<Header: View>: View {
                     }
                 }
             }
-            if let website { Link("Official Website", destination: website) }
-            if let page { Link("Open in MusicBrainz", destination: page) }
+            if let website { Link("Official Website", destination: website).buttonStyle(TintedLink()) }
+            if let page { Link("Open in MusicBrainz", destination: page).buttonStyle(TintedLink()) }
             if !isComplete {
                 HStack { ProgressView().controlSize(.small); Text("Looking up more on MusicBrainz…").foregroundStyle(.secondary) }
             }

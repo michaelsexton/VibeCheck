@@ -77,6 +77,7 @@ final class LibraryModel {
         do {
             folders = try await store.folders()
             customVibes = try await store.vibes().sorted(by: Self.byName)
+            wanted = try await store.wanted()
             let saved = try await store.tracks()
             tracks = await Task.detached { Dictionary(saved.map { ($0.path, $0) }, uniquingKeysWith: { $1 }) }.value
             libraryChanged()
@@ -432,6 +433,43 @@ final class LibraryModel {
         let ids = await Task.detached(priority: .userInitiated) { vibes.matching(vibe.examples, limit: 50) }.value
         return ids.compactMap { tracks[$0] }
     }
+
+    // MARK: Wanted
+
+    /// Newest first.
+    private(set) var wanted: [Wanted] = []
+
+    func isWanted(_ item: Wanted.Item) -> Bool { wanted.contains { $0.id == item.id } }
+
+    func owns(_ item: Wanted.Item) -> Bool {
+        switch item {
+        case .song(let song): ownCopy(of: song) != nil
+        case .artist(let artist): contains(artistID: artist.id)
+        }
+    }
+
+    func setWanted(_ item: Wanted.Item, _ isWanted: Bool, imageURL: URL? = nil) {
+        guard isWanted != self.isWanted(item) else { return }
+        if isWanted {
+            let new = Wanted(item, imageURL: imageURL)
+            wanted.insert(new, at: 0)
+            write { try await $0.save(new) }
+        } else {
+            let id = item.id
+            wanted.removeAll { $0.id == id }
+            write { try await $0.deleteWanted(id) }
+        }
+    }
+
+    /// Keeps the picture found while looking at something that was added without one.
+    func addImage(_ url: URL?, to item: Wanted.Item) {
+        guard let url, let index = wanted.firstIndex(where: { $0.id == item.id }), wanted[index].imageURL == nil else { return }
+        wanted[index].imageURL = url
+        let changed = wanted[index]
+        write { try await $0.save(changed) }
+    }
+
+    // MARK: Own vibes
 
     private(set) var customVibes: [CustomVibe] = []
     /// Set to ask the user for a vibe's name.

@@ -19,6 +19,8 @@ final class Player {
     private var list: [Track] = []
     private var index = 0
     private let player = AVPlayer()
+    /// Made when the first song plays, so that until then the keys keep controlling other apps.
+    @ObservationIgnored private var mediaKeys: MediaKeys?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var failure: NSKeyValueObservation?
 
@@ -101,6 +103,14 @@ final class Player {
         player.replaceCurrentItem(with: item)
         player.play()
         isPlaying = true
+        announce()
+    }
+
+    private func announce() {
+        guard let track else { return }
+        let keys = mediaKeys ?? MediaKeys(self)
+        mediaKeys = keys
+        keys.update(track, isPlaying: isPlaying, position: position, hasNext: hasNext)
     }
 
     private func finished(_ item: ObjectIdentifier?) {
@@ -111,9 +121,8 @@ final class Player {
         } else {
             albumID = nil
             isPlaying = false
-            player.seek(to: .zero)
-            position = 0
             heard = 0
+            seek(to: 0)
         }
     }
 
@@ -121,6 +130,7 @@ final class Player {
         guard track != nil else { return }
         isPlaying ? player.pause() : player.play()
         isPlaying.toggle()
+        announce()
     }
 
     func requestPage() {
@@ -130,5 +140,6 @@ final class Player {
     func seek(to seconds: Double) {
         position = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        announce()
     }
 }

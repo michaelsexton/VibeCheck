@@ -13,13 +13,21 @@ struct MusicLibraryApp: App {
             ContentView()
                 .environment(library).environment(accounts).environment(player)
                 .frame(minWidth: 820, minHeight: 480)
-                .onAppear { player.onPlay = { [library] in library.recordPlay(of: $0) } }
+                .onAppear {
+                    player.onPlay = { [library] in library.recordPlay(of: $0) }
+                    ListSpaceBar.watch { [player] in player.toggle() }
+                }
         }
         .defaultSize(width: 1180, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Folders…") { library.chooseFolders() }.keyboardShortcut("o")
                 Button("Rescan Folders") { library.rescan() }.keyboardShortcut("r").disabled(library.folders.isEmpty)
+            }
+            CommandMenu("Controls") {
+                Button("Play/Pause") { unlessTyping(#selector(NSText.insertSpace)) { player.toggle() } }.keyboardShortcut(.space, modifiers: [])
+                Button("Next") { unlessTyping(#selector(NSResponder.moveToRightEndOfLine)) { player.next() } }.keyboardShortcut(.rightArrow)
+                Button("Previous") { unlessTyping(#selector(NSResponder.moveToLeftEndOfLine)) { player.previous() } }.keyboardShortcut(.leftArrow)
             }
             CommandGroup(after: .sidebar) {
                 Toggle("Show Player", isOn: $showsPlayer).keyboardShortcut("p", modifiers: [.command, .option])
@@ -30,8 +38,44 @@ struct MusicLibraryApp: App {
     }
 }
 
+/// Lists keep the space bar to themselves for finding rows by typing, so the menu never sees it.
+@MainActor private enum ListSpaceBar {
+    private static var monitor: Any?
+    private static var lastTyped = 0.0
+
+    static func watch(_ pressed: @escaping @MainActor () -> Void) {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let handled = MainActor.assumeIsolated {
+                guard event.window?.firstResponder is NSTableView, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return false }
+                // A space soon after a letter is part of the name being typed.
+                if event.characters == " ", event.timestamp - lastTyped > 1 {
+                    if !event.isARepeat { pressed() }
+                    return true
+                }
+                lastTyped = event.timestamp
+                return false
+            }
+            return handled ? nil : event
+        }
+    }
+}
+
+/// In a text field, these shortcuts keep their usual meaning.
+@MainActor private func unlessTyping(_ usual: Selector, _ action: () -> Void) {
+    if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.isEditable {
+        text.doCommand(by: usual)
+    } else {
+        action()
+    }
+}
+
+private extension NSText {
+    @objc func insertSpace(_ sender: Any?) { (self as? NSTextView)?.insertText(" ", replacementRange: selectedRange) }
+}
+
 struct ContentView: View {
-    enum Section: Hashable { case songs, albums, artists, vibe(CustomVibe.ID) }
+    enum Section: Hashable { case songs, albums, artists, wanted, vibe(CustomVibe.ID) }
     /// A page opened on top of the current section.
     enum Page: Hashable { case song(Track.ID), elsewhereSong(SimilarSong), elsewhereArtist(SimilarArtist), album(Album.ID) }
 
@@ -51,6 +95,7 @@ struct ContentView: View {
                     Label("Songs", systemImage: "music.note").badge(library.trackCount).tag(Section.songs)
                     Label("Albums", systemImage: "square.stack").badge(library.albums.count).tag(Section.albums)
                     Label("Artists", systemImage: "music.mic").badge(library.artists.count).tag(Section.artists)
+                    Label("Wanted", systemImage: "bookmark").badge(library.wanted.count).tag(Section.wanted)
                 }
                 SwiftUI.Section("My Vibes") {
                     ForEach(library.customVibes) { VibeSidebarRow(vibe: $0, library: library).tag(Section.vibe($0.id)) }
@@ -70,7 +115,14 @@ struct ContentView: View {
         } detail: {
             NavigationStack(path: $pages) {
                 Group {
-                    if library.folders.isEmpty {
+                    if section == .wanted {
+                        WantedView { item in
+                            switch item {
+                            case .song(let song): pages.append(.elsewhereSong(song))
+                            case .artist(let artist): pages.append(.elsewhereArtist(artist))
+                            }
+                        }
+                    } else if library.folders.isEmpty {
                         ContentUnavailableView {
                             Label("No Music Yet", systemImage: "music.note.house")
                         } description: {
@@ -214,6 +266,7 @@ private struct PlayerBar: View {
                         .disabled(!player.hasNext).help("Next song").accessibilityLabel("Next")
                 }
                 .buttonStyle(.plain)
+                Cover(source: ArtSource([track]), corners: 4).frame(width: 34, height: 34)
                 VStack(alignment: .leading) {
                     Text(track.title).fontWeight(.medium)
                     Text(track.artist).font(.caption).foregroundStyle(.secondary)
@@ -224,7 +277,7 @@ private struct PlayerBar: View {
                        in: 0...max(track.duration, 1)).controlSize(.small).accessibilityLabel("Position")
                 Text(time(track.duration)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
+            .padding(.horizontal, 16).padding(.vertical, 8).colored(by: ArtSource([track]), fades: false).background(.bar)
             .overlay(alignment: .top) { Divider() }
         }
     }

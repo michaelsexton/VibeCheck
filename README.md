@@ -30,6 +30,11 @@ how songs sound to CLAP (below) with ListenBrainz, Deezer and Last.fm suggestion
 While a song is loaded, a player stays at the bottom of every view. Hide or show it with the toolbar
 button or ⌥⌘P; the music keeps playing. ⌘L opens the page of the current song.
 Next and previous step through the list the song was played from.
+Space plays and pauses; ⌘→ and ⌘← go to the next and previous song.
+Once a song has played, the media keys and Now Playing in Control Center control the player too.
+
+Pages for songs and albums take their colors from the cover. Keys are colored by their place on the
+Camelot wheel, so keys that mix well have similar colors.
 
 ## Idle work
 
@@ -42,6 +47,7 @@ then the rest in a fixed shuffle. Settings can leave out the vibes of those last
 Suggested songs and artists you don't have open a page of their own, tagged "Not in library", with details from
 MusicBrainz and Deezer and links to hear or buy them. "Open in" leads to the exact page;
 "Search" to a search. Only names and the services' own IDs are sent.
+Add to Wanted keeps them on a list in the sidebar.
 
 ## Vibe
 

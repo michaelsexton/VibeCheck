@@ -165,6 +165,9 @@ private final class SongTableView: NSTableView {
 
 private final class SongCell: NSTableCellView {
     private let label = NSTextField(labelWithString: "")
+    /// The color of the key shown, and how many characters it applies to.
+    private var keyColor: NSColor?
+    private var codeLength = 0
 
     init(_ identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -191,6 +194,7 @@ private final class SongCell: NSTableCellView {
         label.font = Self.font
         label.textColor = .labelColor
         alphaValue = 1
+        keyColor = nil
         switch column {
         case .title: text(song.title)
         case .artist: text(song.artist)
@@ -206,15 +210,30 @@ private final class SongCell: NSTableCellView {
             text(bpm.text, help: bpm.help)
         case .key:
             guard let key = song.keyLabel(preferTags: preferTags) else { return pending(song) }
+            keyColor = key.color
             let style = NSMutableParagraphStyle()
             style.tabStops = [NSTextTab(textAlignment: .left, location: 34)]
             style.lineBreakMode = .byTruncatingTail
-            let value = NSMutableAttributedString(string: key.camelot, attributes: [.font: Self.boldDigits, .paragraphStyle: style])
+            let value = NSMutableAttributedString(string: key.camelot, attributes: [
+                .font: Self.boldDigits, .foregroundColor: isSelected ? NSColor.labelColor : key.color, .paragraphStyle: style])
+            codeLength = value.length
             value.append(NSAttributedString(string: "\t" + key.name, attributes: [
                 .font: Self.font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]))
             label.attributedStringValue = value
             label.toolTip = key.help
             alphaValue = key.isUnsure ? 0.6 : 1
+        }
+    }
+
+    private var isSelected: Bool { backgroundStyle == .emphasized }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            // Key colors would be hard to read on the selection's own color.
+            guard let keyColor, backgroundStyle != oldValue else { return }
+            let value = NSMutableAttributedString(attributedString: label.attributedStringValue)
+            value.addAttribute(.foregroundColor, value: isSelected ? NSColor.labelColor : keyColor, range: NSRange(location: 0, length: codeLength))
+            label.attributedStringValue = value
         }
     }
 
