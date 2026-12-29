@@ -40,6 +40,24 @@ public actor LibraryStore {
 
     deinit { sqlite3_close(db) }
 
+    /// Copies a library to where there is none yet, even while another app has it open. Does nothing if
+    /// there is nothing to copy, and leaves the original as it is.
+    public static func copy(from old: URL, to new: URL) throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: old.path), !files.fileExists(atPath: new.path) else { return }
+        try files.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Only a finished copy gets the real name.
+        let part = new.appendingPathExtension("part")
+        try? files.removeItem(at: part)
+        var source: OpaquePointer?
+        defer { sqlite3_close(source) }
+        guard sqlite3_open(old.path, &source) == SQLITE_OK, sqlite3_busy_timeout(source, 5000) == SQLITE_OK,
+              sqlite3_exec(source, "VACUUM INTO '\(part.path.replacingOccurrences(of: "'", with: "''"))'", nil, nil, nil) == SQLITE_OK else {
+            throw StoreError(message: source.map { String(cString: sqlite3_errmsg($0)) } ?? "could not open")
+        }
+        try files.moveItem(at: part, to: new)
+    }
+
     public func folders() throws -> [String] {
         try query("SELECT path FROM folders ORDER BY path") { Self.text($0, 0) }
     }

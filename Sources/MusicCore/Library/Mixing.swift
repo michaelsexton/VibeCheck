@@ -31,7 +31,9 @@ public enum KeyRelation: Int, Comparable, Sendable {
 public struct MixMatch: Identifiable, Sendable {
     public let track: Track
     public let relation: KeyRelation
-    /// How far the other song's tempo is from this one, as a fraction: 0.02 is 2% faster.
+    /// What the other song starts with, if that isn't the BPM or key it has as a whole.
+    public let startBPM: Double?, startKey: MusicalKey?
+    /// How far the tempo the other song starts at is from where this one ends, as a fraction: 0.02 is 2% faster.
     public let tempoChange: Double
     /// The other song counts at half or double this one's tempo.
     public let isHalfOrDouble: Bool
@@ -39,20 +41,23 @@ public struct MixMatch: Identifiable, Sendable {
 
     public static let tempoRange = 0.06
 
-    /// Songs within ±6% of `track`'s BPM and in a key that mixes with it, best fit first.
+    /// Songs to play after `track`: they start within ±6% of the BPM it ends at and in a key that mixes with
+    /// the one it ends in, best fit first.
     public static func find(for track: Track, in tracks: some Sequence<Track>,
                             preferTags: Bool, includeHalfAndDouble: Bool) -> [MixMatch] {
-        guard let bpm = track.bpm(preferTags: preferTags)?.value,
-              let key = track.key(preferTags: preferTags)?.value else { return [] }
+        guard let end = track.mixing(at: track.ending, preferTags: preferTags) else { return [] }
         return tracks.compactMap { other -> MixMatch? in
             guard other.id != track.id,
-                  let otherBPM = other.bpm(preferTags: preferTags)?.value,
-                  let otherKey = other.key(preferTags: preferTags)?.value,
-                  let relation = KeyRelation(from: key, to: otherKey) else { return nil }
+                  let start = other.mixing(at: other.opening, preferTags: preferTags),
+                  let relation = KeyRelation(from: end.key, to: start.key) else { return nil }
             for factor in includeHalfAndDouble ? [1, 2, 0.5] : [1] {
-                let change = otherBPM * factor / bpm - 1
+                let change = start.bpm * factor / end.bpm - 1
                 if abs(change) <= tempoRange + 1e-9 {
-                    return MixMatch(track: other, relation: relation, tempoChange: change, isHalfOrDouble: factor != 1)
+                    let whole = other.mixing(at: nil, preferTags: preferTags)
+                    return MixMatch(track: other, relation: relation,
+                                    startBPM: whole?.bpm == start.bpm ? nil : start.bpm,
+                                    startKey: whole?.key == start.key ? nil : start.key,
+                                    tempoChange: change, isHalfOrDouble: factor != 1)
                 }
             }
             return nil

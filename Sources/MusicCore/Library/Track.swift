@@ -22,6 +22,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     public var bpmConfidence: Double?
     public var detectedKey: MusicalKey?
     public var keyConfidence: Double?
+    /// What the song starts and ends with, where its tempo or key changes on the way.
+    public var opening: SongEdge?, ending: SongEdge?
     /// The analyzer version that last processed this file, 0 if the file has changed since, or nil if still pending.
     public var analysisVersion: Int?
     public var analysisError: String?
@@ -77,6 +79,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
         bpmConfidence = old.bpmConfidence
         detectedKey = old.detectedKey
         keyConfidence = old.keyConfidence
+        opening = old.opening
+        ending = old.ending
         analysisVersion = old.analysisVersion.map { _ in 0 }
         vibeVersion = old.vibeVersion.map { _ in 0 }
         instruments = old.instruments
@@ -107,6 +111,16 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
         return taggedKey.map { ($0, .tag) }
     }
 
+    /// The BPM and key at the start or end of the song.
+    public func mixing(at edge: SongEdge?, preferTags: Bool) -> (bpm: Double, key: MusicalKey)? {
+        guard let bpm = bpm(preferTags: preferTags)?.value, let key = key(preferTags: preferTags)?.value else { return nil }
+        guard let edge else { return (bpm, key) }
+        // Counted in half or double time if the song is.
+        let own = edge.bpm.map { $0 * pow(2, log2(bpm / $0).rounded()) } ?? bpm
+        // Too small a difference to be told apart from how exactly the BPM is known.
+        return (abs(own / bpm - 1) < 0.01 ? bpm : own, edge.key ?? key)
+    }
+
     public mutating func apply(_ result: Result<AudioAnalysis, any Error>) {
         analysisVersion = AudioAnalyzer.version
         switch result {
@@ -115,6 +129,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
             bpmConfidence = analysis.bpmConfidence
             detectedKey = analysis.key
             keyConfidence = analysis.keyConfidence
+            opening = analysis.opening
+            ending = analysis.ending
             analysisError = nil
         case .failure(let error):
             analysisError = error.localizedDescription

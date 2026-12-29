@@ -23,6 +23,11 @@ public struct MusicalKey: RawRepresentable, Hashable, Sendable, Codable {
         isMinor ? Self.minorNames[tonic] + " minor" : Self.majorNames[tonic] + " major"
     }
 
+    /// As DJ software writes it: `F#m`, `Db`.
+    var shortName: String {
+        (isMinor ? Self.minorNames[tonic] + "m" : Self.majorNames[tonic]).replacingOccurrences(of: "♯", with: "#").replacingOccurrences(of: "♭", with: "b")
+    }
+
     /// Position on the Camelot wheel, 1–12. Neighbouring numbers are a fifth apart.
     public var camelotNumber: Int {
         let relativeMajor = isMinor ? (tonic + 3) % 12 : tonic

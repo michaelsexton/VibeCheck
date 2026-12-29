@@ -1,4 +1,4 @@
-// Draws the app icon, a record wearing headphones: swift scripts/make-icon.swift
+// Draws the app icon, a bashful record wearing headphones: swift scripts/make-icon.swift
 // Writes Resources/AppIcon.icns, or a single PNG if given a path ending in .png and a size.
 import AppKit
 
@@ -15,7 +15,7 @@ func draw(_ c: CGContext, small: Bool) {
     let center = CGPoint(x: 512, y: 476)
     func circle(_ p: CGPoint, _ r: CGFloat) -> CGRect { CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r) }
     func shadow(_ y: CGFloat, _ blur: CGFloat, _ alpha: CGFloat) {
-        let scale = c.ctm.a
+        let scale = hypot(c.ctm.a, c.ctm.b)
         c.setShadow(offset: CGSize(width: 0, height: y * scale), blur: blur * scale, color: color(0x3B1F4A, alpha))
     }
 
@@ -25,6 +25,10 @@ func draw(_ c: CGContext, small: Bool) {
     c.saveGState(); c.addPath(tile); c.clip()
     c.drawLinearGradient(gradient([color(0xFFD9A8), color(0xFFAFC5), color(0xB9A5F5)]), start: CGPoint(x: 200, y: 924), end: CGPoint(x: 824, y: 100), options: [])
     c.restoreGState()
+
+    // Head tilted
+    c.saveGState(); defer { c.restoreGState() }
+    c.translateBy(x: center.x, y: center.y); c.rotate(by: .pi * 0.05); c.translateBy(x: -center.x, y: -center.y)
 
     // Headband, behind the record
     c.setLineCap(.round)
@@ -49,15 +53,32 @@ func draw(_ c: CGContext, small: Bool) {
     c.saveGState(); c.addEllipse(in: circle(center, face)); c.clip()
     c.drawLinearGradient(gradient([color(0xFFF6DC), color(0xFFE0B0)]), start: CGPoint(x: 512, y: center.y + face), end: CGPoint(x: 512, y: center.y - face), options: [])
     c.restoreGState()
-    c.setFillColor(color(0xFF8FA3, 0.75))
-    for x in [-118, 118] as [CGFloat] { c.fillEllipse(in: CGRect(x: center.x + x - 36, y: center.y - 56, width: 72, height: 46)) }
-    for x in [-72, 72] as [CGFloat] {
-        let eye: CGFloat = small ? 34 : 28
-        c.setFillColor(color(0x3A2A52)); c.fillEllipse(in: CGRect(x: center.x + x - eye, y: center.y + 2, width: 2 * eye, height: 2.4 * eye))
-        if !small { c.setFillColor(color(0xFFFFFF)); c.fillEllipse(in: circle(CGPoint(x: center.x + x + 9, y: center.y + 48), 10)) }
+    // Bashful: everything sits a little low, as if looking down.
+    let middle = CGPoint(x: center.x, y: center.y - 14)
+    // Blush, with the little strokes cartoons use
+    for x in [-112, 112] as [CGFloat] {
+        let cheek = CGPoint(x: middle.x + x, y: middle.y - 34)
+        c.saveGState(); c.addEllipse(in: circle(center, face)); c.clip()
+        c.translateBy(x: cheek.x, y: cheek.y); c.scaleBy(x: 1, y: 0.68)
+        c.drawRadialGradient(gradient([color(0xFF6B8A, 0.95), color(0xFF7C97, 0.75), color(0xFF8FA3, 0)]), startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: small ? 76 : 70, options: [])
+        c.restoreGState()
+        if !small {
+            c.setStrokeColor(color(0xE8446C, 0.8)); c.setLineWidth(7)
+            for i in [-1, 0, 1] as [CGFloat] { c.move(to: CGPoint(x: cheek.x + i * 20 - 5, y: cheek.y - 11)); c.addLine(to: CGPoint(x: cheek.x + i * 20 + 5, y: cheek.y + 11)) }
+            c.strokePath()
+        }
     }
-    c.setStrokeColor(color(0x3A2A52)); c.setLineWidth(small ? 24 : 16)
-    c.addArc(center: CGPoint(x: center.x, y: center.y - 18), radius: 42, startAngle: .pi * 1.12, endAngle: .pi * 1.88, clockwise: false); c.strokePath()
+    for side in [-1, 1] as [CGFloat] {
+        let eye = CGPoint(x: middle.x + side * 70, y: middle.y + 40)
+        c.setStrokeColor(color(0x3A2A52)); c.setLineWidth(small ? 22 : 15)
+        c.addArc(center: eye, radius: 32, startAngle: .pi * 1.1, endAngle: .pi * 1.9, clockwise: false); c.strokePath()
+        c.setLineWidth(small ? 14 : 10)
+        c.move(to: CGPoint(x: eye.x + side * 30, y: eye.y + 40)); c.addQuadCurve(to: CGPoint(x: eye.x - side * 16, y: eye.y + 60), control: CGPoint(x: eye.x + side * 8, y: eye.y + 60)); c.strokePath()
+    }
+    // A tiny, unsure smile
+    c.setStrokeColor(color(0x3A2A52)); c.setLineWidth(small ? 20 : 13)
+    c.move(to: CGPoint(x: middle.x - 23, y: middle.y - 45))
+    c.addQuadCurve(to: CGPoint(x: middle.x + 23, y: middle.y - 41), control: CGPoint(x: middle.x - 3, y: middle.y - 72)); c.strokePath()
 
     // Ear cups
     for side in [-1, 1] as [CGFloat] {

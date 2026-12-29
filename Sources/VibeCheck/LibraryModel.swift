@@ -1,6 +1,7 @@
 import AppKit
 import MusicCore
 import Observation
+import UniformTypeIdentifiers
 
 enum VibeNaming: Equatable {
     case new(from: [Track.ID]), rename(CustomVibe)
@@ -52,14 +53,15 @@ final class LibraryModel {
 
     init() {
         let environment = ProcessInfo.processInfo.environment
-        let directory = environment["MUSIC_LIBRARY_DATA"].map { URL(fileURLWithPath: $0) }
-            ?? URL.applicationSupportDirectory.appending(path: "Music Library")
-        let folder = environment["MUSIC_LIBRARY_MODELS"].map { URL(fileURLWithPath: $0) }
+        let ownFolder = environment["VIBECHECK_DATA"].map { URL(fileURLWithPath: $0) }
+        let database = (ownFolder ?? URL.applicationSupportDirectory.appending(path: "VibeCheck")).appending(path: "library.sqlite")
+        let folder = environment["VIBECHECK_MODELS"].map { URL(fileURLWithPath: $0) }
             ?? Bundle.main.resourceURL?.appending(path: "Models")
         modelFolder = folder.flatMap { FileManager.default.fileExists(atPath: $0.appending(path: "CLAP.mlmodelc").path) ? $0 : nil }
         scales = modelFolder.flatMap { try? VibeIndex.directions(in: $0) } ?? [:]
         do {
-            store = try LibraryStore(url: directory.appending(path: "library.sqlite"))
+            if ownFolder == nil { try LibraryStore.copy(from: EarlierName.database, to: database) }
+            store = try LibraryStore(url: database)
         } catch {
             store = nil
             errorMessage = error.localizedDescription
@@ -464,6 +466,27 @@ final class LibraryModel {
         let vibes = vibes
         let ids = await Task.detached(priority: .userInitiated) { vibes.matching(vibe.examples, limit: 50) }.value
         return ids.compactMap { tracks[$0] }
+    }
+
+    /// Asks where to save a playlist of a vibe's songs: its examples, then those like them.
+    func export(_ vibe: CustomVibe, as format: Playlist.Format) {
+        let panel = NSSavePanel()
+        panel.title = "Export to Playlist"
+        panel.prompt = "Export"
+        // Slashes and colons would be taken for folders.
+        panel.nameFieldStringValue = vibe.name.replacingOccurrences(of: "[/:]", with: "-", options: .regularExpression) + "." + format.fileExtension
+        panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension)].compactMap { $0 }
+        panel.canCreateDirectories = true
+        panel.message = switch format {
+        case .rekordbox: "This can’t be opened with File > Import. In rekordbox’s Preferences, choose this file under Advanced > Database > rekordbox xml, and turn on rekordbox xml under View > Layout."
+        case .m3u8: "In rekordbox, choose File > Import > Import Playlist and pick this file. It finds the BPM and key itself."
+        }
+        Task {
+            guard await panel.begin() == .OK, let url = panel.url else { return }
+            let songs = await vibe.examples.compactMap { tracks[$0] } + matches(for: vibe)
+            do { try Playlist(name: vibe.name, songs: songs).data(as: format, preferTags: preferTags).write(to: url, options: .atomic) }
+            catch { errorMessage = error.localizedDescription }
+        }
     }
 
     // MARK: Wanted

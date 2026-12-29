@@ -2,14 +2,35 @@ import MusicCore
 import SwiftUI
 
 @main
-struct MusicLibraryApp: App {
+enum Main {
+    @MainActor static func main() {
+        // Before anything reads a setting.
+        EarlierName.copySettings()
+        VibeCheckApp.main()
+    }
+}
+
+/// The app used to be called Music Library. What it kept under that name is copied the first time it opens
+/// under the new one; `Keychain` does the same for sign-ins once they are asked for.
+enum EarlierName {
+    static var database: URL { URL.applicationSupportDirectory.appending(path: "Music Library/library.sqlite") }
+
+    static func copySettings() {
+        let settings = UserDefaults.standard, done = "copiedEarlierSettings"
+        guard Bundle.main.bundleIdentifier != nil, !settings.bool(forKey: done) else { return }
+        for (key, value) in settings.persistentDomain(forName: "local.musiclibrary.app") ?? [:] { settings.set(value, forKey: key) }
+        settings.set(true, forKey: done)
+    }
+}
+
+struct VibeCheckApp: App {
     @State private var library = LibraryModel()
     @State private var accounts = AccountsModel()
     @State private var player = Player()
     @AppStorage("showsPlayer") private var showsPlayer = true
 
     var body: some Scene {
-        Window("Music Library", id: "main") {
+        Window("VibeCheck", id: "main") {
             ContentView()
                 .environment(library).environment(accounts).environment(player)
                 .frame(minWidth: 820, minHeight: 480)

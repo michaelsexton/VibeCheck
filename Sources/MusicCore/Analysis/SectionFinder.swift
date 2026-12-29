@@ -28,6 +28,10 @@ public struct SongSections: Codable, Equatable, Sendable {
     public var tempos: [Tempo]
     public var keys: [Key]
 
+    /// What the song starts with, where that isn't what all of it has.
+    var opening: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.first?.bpm : nil, key: keys.count > 1 ? keys.first?.key : nil) }
+    var ending: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.last?.bpm : nil, key: keys.count > 1 ? keys.last?.key : nil) }
+
     /// Counts tempos in half or double time if that is closer to the song's known BPM.
     public func counted(like bpm: Double?) -> SongSections {
         let ends = tempos.dropFirst().map(\.start) + [duration]
@@ -43,12 +47,24 @@ public struct SongSections: Codable, Equatable, Sendable {
     }
 }
 
+/// The tempo and key at one end of a song that changes them on the way. Nil means that one doesn't change.
+public struct SongEdge: Codable, Hashable, Sendable {
+    public var bpm: Double?
+    public var key: MusicalKey?
+
+    public init?(bpm: Double?, key: MusicalKey?) {
+        if bpm == nil, key == nil { return nil }
+        self.bpm = bpm
+        self.key = key
+    }
+}
+
 /// Judges overlapping windows, finds the likeliest path through them, then keeps only the changes that
 /// hold up when each section is judged as a whole. The limits were tuned on songs with half of each
 /// shifted in pitch and speed; see README.
 public enum SectionFinder {
     /// Bump when the algorithm changes so stored results are recomputed.
-    public static let version = 1
+    public static let version = 2
     /// The whole song has to fit in memory.
     public static let longest = 1800.0
     static let rate = AudioAnalyzer.sampleRate
@@ -62,11 +78,16 @@ public enum SectionFinder {
     /// `samples` must be mono at 22,050 Hz.
     static func find(in samples: [Float]) throws -> SongSections {
         guard samples.count > Int(rate * 5) else { throw AnalysisError.tooShort }
-        let rms = vDSP.rootMeanSquare(samples)
-        let leveled = rms > 1e-5 ? vDSP.multiply(0.1 / rms, samples) : samples
-        return SongSections(duration: Double(samples.count) / rate, waveform: waveform(samples),
-                            tempos: rms > 1e-5 ? tempos(TempoDetector.onsetEnvelope(leveled, sampleRate: rate)) : [],
-                            keys: rms > 1e-5 ? keys(KeyDetector.Notes(leveled, sampleRate: rate)) : [])
+        guard let leveled = AudioAnalyzer.leveled(samples) else {
+            return SongSections(duration: Double(samples.count) / rate, waveform: waveform(samples), tempos: [], keys: [])
+        }
+        return find(in: leveled, notes: try KeyDetector.Notes(leveled, sampleRate: rate))
+    }
+
+    /// For samples that are level-matched and whose notes are known.
+    static func find(in leveled: [Float], notes: KeyDetector.Notes?) -> SongSections {
+        SongSections(duration: Double(leveled.count) / rate, waveform: waveform(leveled),
+                     tempos: tempos(TempoDetector.onsetEnvelope(leveled, sampleRate: rate)), keys: keys(notes))
     }
 
     static func waveform(_ samples: [Float], bars: Int = 300) -> [UInt8] {
@@ -109,10 +130,10 @@ public enum SectionFinder {
         func fit(_ range: Range<Int>) -> [Double] {
             guard let scores = notes.scores(range) else { return [Double](repeating: 0, count: 24) }
             let best = scores.max()!
-            return scores.map { max(-8, $0 - best) }
+            return scores.map { max(-12, $0 - best) }
         }
         let count = (notes.count - width) / stride + 1
-        let path = path((0..<count).map { fit($0 * stride..<$0 * stride + width) }, change: 8)
+        let path = path((0..<count).map { fit($0 * stride..<$0 * stride + width) }, change: 14)
         // Each change happens in the middle of the window that first hears it.
         var bounds = [0] + (1..<count).filter { path[$0] != path[$0 - 1] }.map { $0 * stride + width / 2 - stride / 2 } + [notes.count]
         // Then judge each section as a whole, and drop the least convincing change until all convince.
@@ -121,9 +142,10 @@ public enum SectionFinder {
             let keys = fits.map { KeyDetector.result($0).key }
             let proof = (0..<fits.count - 1).map { i -> Double in
                 if Double(min(bounds[i + 1] - bounds[i], bounds[i + 2] - bounds[i + 1])) < shortest * perSecond { return 0 }
-                return min(-fits[i][keys[i + 1].rawValue], -fits[i + 1][keys[i].rawValue])
+                // Closely related keys share most of their notes, so they are easily taken for each other.
+                return min(-fits[i][keys[i + 1].rawValue], -fits[i + 1][keys[i].rawValue]) - (KeyRelation(from: keys[i], to: keys[i + 1]) == nil ? 0 : 1)
             }
-            guard let weakest = proof.indices.min(by: { proof[$0] < proof[$1] }), proof[weakest] < 1.7 else {
+            guard let weakest = proof.indices.min(by: { proof[$0] < proof[$1] }), proof[weakest] < 3.5 else {
                 return keys.enumerated().map { .init(start: $0 == 0 ? 0 : Double(bounds[$0]) / perSecond, key: $1) }
             }
             bounds.remove(at: weakest + 1)

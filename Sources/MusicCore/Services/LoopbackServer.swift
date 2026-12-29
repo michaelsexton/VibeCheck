@@ -31,8 +31,8 @@ public enum LoopbackServer {
                 let target = line.split(separator: " ").dropFirst().first.map(String.init) ?? ""
                 let components = URLComponents(string: target)
                 let matches = line.hasPrefix("GET ") && components?.path == path
-                let text = matches ? "All set. You can close this tab and return to Music Library." : "Not found."
-                let body = "<!doctype html><meta charset=utf-8><title>Music Library</title><body style='font:17px -apple-system;text-align:center;margin-top:20vh'>\(text)"
+                let text = matches ? "All set. You can close this tab and return to VibeCheck." : "Not found."
+                let body = "<!doctype html><meta charset=utf-8><title>VibeCheck</title><body style='font:17px -apple-system;text-align:center;margin-top:20vh'>\(text)"
                 let response = "HTTP/1.1 \(matches ? "200 OK" : "404 Not Found")\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
                 connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
                     connection.cancel()

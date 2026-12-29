@@ -16,7 +16,7 @@ actor HTTPClient {
         interval = minimumInterval
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
-        config.httpAdditionalHeaders = ["User-Agent": "MusicLibraryApp/0.1", "Accept": "application/json"]
+        config.httpAdditionalHeaders = ["User-Agent": "VibeCheck/0.1", "Accept": "application/json"]
         session = URLSession(configuration: config)
     }
 

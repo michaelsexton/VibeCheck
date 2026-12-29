@@ -14,9 +14,13 @@ struct VibeDetail: View {
         let examples = vibe.examples.compactMap(library.track)
         // As on the song page, the header stays put and the songs scroll.
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(vibe.name).font(.largeTitle.bold()).lineLimit(2).textSelection(.enabled).help(vibe.name)
-                Text(examples.count == 1 ? "1 example song" : "\(examples.count) example songs").foregroundStyle(.secondary)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(vibe.name).font(.largeTitle.bold()).lineLimit(2).textSelection(.enabled).help(vibe.name)
+                    Text(examples.count == 1 ? "1 example song" : "\(examples.count) example songs").foregroundStyle(.secondary)
+                }
+                Spacer()
+                ExportVibeMenu(vibe: vibe, library: library).fixedSize().help("Saves the example songs and the ones like them as a playlist")
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
@@ -94,6 +98,19 @@ struct AddToVibeMenu: View {
     }
 }
 
+struct ExportVibeMenu: View {
+    let vibe: CustomVibe
+    let library: LibraryModel
+
+    var body: some View {
+        Menu("Export to Playlist") {
+            Button("rekordbox and Other DJ Apps (M3U8)…") { library.export(vibe, as: .m3u8) }
+            Button("rekordbox xml Library, With BPM and Key…") { library.export(vibe, as: .rekordbox) }
+        }
+        .disabled(!vibe.examples.contains { library.track($0) != nil })
+    }
+}
+
 struct VibeSidebarRow: View {
     let vibe: CustomVibe
     let library: LibraryModel
@@ -103,6 +120,7 @@ struct VibeSidebarRow: View {
         Label(vibe.name, systemImage: "waveform")
             .contextMenu {
                 Button("Rename…") { library.naming = .rename(vibe) }
+                ExportVibeMenu(vibe: vibe, library: library)
                 Button("Delete…", role: .destructive) { confirming = true }
             }
             .confirmationDialog("Delete “\(vibe.name)”?", isPresented: $confirming) {
@@ -119,13 +137,14 @@ struct VibeNameSheet: View {
     @State private var name = ""
 
     var body: some View {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
             TextField("Name", text: $name, prompt: Text("Rainy night drive")).textFieldStyle(.roundedBorder).labelsHidden()
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                // Return runs the action as it was when the button was first enabled, after one letter, so
+                // the name has to be read inside it and not worked out beforehand.
                 Button(isNew ? "Create" : "Rename") { save(trimmed); dismiss() }
                     .keyboardShortcut(.defaultAction).disabled(trimmed.isEmpty)
             }
@@ -133,6 +152,8 @@ struct VibeNameSheet: View {
         .padding(20).frame(width: 340)
         .onAppear { if case .rename(let vibe) = naming { name = vibe.name } }
     }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var isNew: Bool { if case .new = naming { true } else { false } }
 

@@ -1,6 +1,11 @@
 import Foundation
 import MusicCore
 
+func edge(_ word: String, _ edge: SongEdge?) -> String {
+    guard let edge else { return "" }
+    return "\t\(word)" + (edge.bpm.map { " \($0) BPM" } ?? "") + (edge.key.map { " \($0.name) (\($0.camelot))" } ?? "")
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.count == 2, arguments[0] == "--benchmark" {
     try await Benchmark.run(manifest: URL(fileURLWithPath: arguments[1]))
@@ -30,7 +35,7 @@ if arguments.count == 2, arguments[0] == "--benchmark" {
         let name = URL(fileURLWithPath: path).lastPathComponent
         do {
             let r = try await AudioAnalyzer.analyze(url: URL(fileURLWithPath: path))
-            print("\(name)\t\(r.bpm.map { "\($0)" } ?? "–") BPM\t\(r.key.map { "\($0.name) (\($0.camelot))" } ?? "–")")
+            print("\(name)\t\(r.bpm.map { "\($0)" } ?? "–") BPM\t\(r.key.map { "\($0.name) (\($0.camelot))" } ?? "–")" + edge("starts", r.opening) + edge("ends", r.ending))
         } catch {
             print("\(name)\t\(error.localizedDescription)")
         }

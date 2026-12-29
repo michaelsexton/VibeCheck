@@ -5,14 +5,17 @@ import SoundAnalysis
 import Testing
 @testable import MusicCore
 
-/// Kick on each beat plus sustained triads, at 22,050 Hz.
+/// Kick on each beat plus sustained triads with overtones, as instruments have, at 22,050 Hz.
 func song(bpm: Double, chords: [[Int]], seconds: Double = 40) -> [Float] {
     let rate = 22050.0, beat = rate * 60 / bpm
     return (0..<Int(rate * seconds)).map { i in
         let t = Double(i) / rate, sinceBeat = Double(i).truncatingRemainder(dividingBy: beat) / rate
         let kick = sin(2 * .pi * 55 * sinceBeat) * exp(-sinceBeat * 25)
         let chord = chords[Int(Double(i) / (beat * 4)) % chords.count]
-        let tones = chord.map { sin(2 * .pi * 440 * pow(2, Double($0 - 69) / 12) * t) }.reduce(0, +)
+        let tones = chord.reduce(0.0) { sum, pitch in
+            let phase = 2 * .pi * 440 * pow(2, Double(pitch - 69) / 12) * t
+            return sum + sin(phase) + sin(2 * phase) / 2 + sin(3 * phase) / 3 + sin(4 * phase) / 4
+        }
         return Float(kick + 0.15 * tones)
     }
 }
@@ -42,7 +45,12 @@ func detectsTempo(bpm: Double) throws {
     #expect(abs(both.duration - 96) < 0.1 && both.waveform.count == 300)
     #expect(both.counted(like: 61).tempos.map { $0.bpm.rounded() } == [60, 66] && both.counted(like: nil) == both)
     #expect(try JSONDecoder().decode(SongSections.self, from: JSONEncoder().encode(both)) == both)
+    let analysis = try AudioAnalyzer.analyze(samples: slow + fast)
+    #expect(analysis.opening == both.opening && analysis.ending == both.ending)
+    #expect(both.opening?.key?.name == "A minor" && both.ending?.key?.name == "D major")
+    #expect(both.opening?.bpm?.rounded() == 120 && both.ending?.bpm?.rounded() == 132)
     let steady = try SectionFinder.find(in: slow)
+    #expect(steady.opening == nil && steady.ending == nil)
     #expect(steady.tempos.count == 1 && steady.keys.count == 1 && !steady.tempos[0].wanders)
     let silence = try SectionFinder.find(in: [Float](repeating: 0, count: 22050 * 60))
     #expect(silence.tempos.isEmpty && silence.keys.isEmpty && silence.waveform.allSatisfy { $0 == 0 })
@@ -197,6 +205,22 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(matches.first?.id == "same")
     #expect(Set(matches.map(\.id)) == ["same", "edge", "low", "up", "down"])
     #expect(MixMatch.find(for: song, in: others, preferTags: true, includeHalfAndDouble: true).contains { $0.id == "double" && $0.isHalfOrDouble })
+
+    // The end of this song is matched with the start of the others.
+    func key(_ name: String) -> MusicalKey? { MusicalKey(parsing: name) }
+    var changing = song, slowStart = track("slow start", bpm: 125, key: "8A"), otherKey = track("other key", bpm: 120, key: "3A")
+    changing.ending = SongEdge(bpm: 120, key: key("5A"))
+    slowStart.opening = SongEdge(bpm: 100, key: nil)
+    otherKey.opening = SongEdge(bpm: nil, key: key("5A"))
+    let after = MixMatch.find(for: changing, in: others + [slowStart, otherKey], preferTags: true, includeHalfAndDouble: false)
+    #expect(after.map(\.id) == ["other key"] && after[0].startKey == key("5A") && after[0].startBPM == nil && after[0].tempoChange == 0)
+    let before = MixMatch.find(for: song, in: [slowStart, otherKey], preferTags: true, includeHalfAndDouble: false)
+    #expect(before.map(\.id) == ["slow start"] && before[0].startBPM == 100 && before[0].startKey == nil)
+    // Changes are counted in half time if the song is, and are ignored if they are tiny.
+    slowStart.correctedBPM = 62.5
+    #expect(slowStart.mixing(at: slowStart.opening, preferTags: true)?.bpm == 50)
+    #expect(song.mixing(at: SongEdge(bpm: 100.4, key: nil), preferTags: true)?.bpm == 100)
+    #expect(SongEdge(bpm: nil, key: nil) == nil)
     // The Camelot wheel wraps: 12A and 1A are neighbours.
     #expect(KeyRelation(from: MusicalKey(parsing: "12A")!, to: MusicalKey(parsing: "1A")!) == .stepUp)
 }
@@ -242,6 +266,50 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(VibeIndex().nearest(to: "00", limit: 1).isEmpty && !VibeIndex().contains("00"))
 }
 
+@Test func libraryMovesToTheNewName() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "it's \(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let old = root.appending(path: "Old/library.sqlite"), new = root.appending(path: "New/library.sqlite")
+    try LibraryStore.copy(from: old, to: new)
+    #expect(!FileManager.default.fileExists(atPath: new.path))
+    // Copied while it is still open, with changes not yet written to the main file.
+    let store = try LibraryStore(url: old), vibe = CustomVibe(name: "Party bangers", examples: ["a"])
+    try await store.save([track("a", bpm: 100, key: "8A")], vectors: ["a": [1, 2]])
+    try await store.save(vibe)
+    try LibraryStore.copy(from: old, to: new)
+    let copy = try LibraryStore(url: new)
+    let songs = try await (store.tracks(), copy.tracks()), vibes = try await copy.vibes()
+    #expect(songs.0.count == 1 && songs.0 == songs.1 && vibes == [vibe])
+    // It is only done once.
+    try await copy.deleteVibe(vibe.id)
+    try LibraryStore.copy(from: old, to: new)
+    let after = try await (LibraryStore(url: new).vibes(), store.vibes())
+    #expect(after.0.isEmpty && after.1 == [vibe])
+}
+
+@Test func playlists() throws {
+    var first = track("/Music/A & B/100% \"Sóng\" #1?.mp3", bpm: 122.5, key: "11A")
+    first.title = "Rock & <Roll>\u{1}\nTwo"
+    first.artist = "Sóng"
+    first.duration = 200.6
+    let playlist = Playlist(name: "Party \"bangers\" & more", songs: [first, track("/b.flac", bpm: nil, key: nil)])
+
+    let xml = try XMLDocument(data: playlist.data(as: .rekordbox, preferTags: true))
+    func attribute(_ path: String) throws -> String? { try xml.nodes(forXPath: "/DJ_PLAYLISTS/" + path).first?.stringValue }
+    #expect(try attribute("COLLECTION/@Entries") == "2" && attribute("COLLECTION/TRACK[1]/@Name") == "Rock & <Roll>Two")
+    #expect(try attribute("COLLECTION/TRACK[1]/@AverageBpm") == "122.50" && attribute("COLLECTION/TRACK[1]/@Tonality") == "F#m")
+    #expect(try attribute("COLLECTION/TRACK[2]/@AverageBpm") == nil && attribute("COLLECTION/TRACK[2]/@Kind") == "FLAC File")
+    let location = try #require(try attribute("COLLECTION/TRACK[1]/@Location"))
+    #expect(location.hasPrefix("file://localhost/Music/A%20%26%20B/100%25%20") && URL(string: location)?.path == first.path)
+    #expect(try attribute("PLAYLISTS/NODE[@Name='ROOT']/NODE/@Name") == playlist.name && attribute("PLAYLISTS/NODE/NODE/@Entries") == "2")
+    #expect(try xml.nodes(forXPath: "/DJ_PLAYLISTS/PLAYLISTS/NODE/NODE/TRACK/@Key").map(\.stringValue) == ["1", "2"])
+
+    let lines = String(decoding: playlist.data(as: .m3u8, preferTags: true), as: UTF8.self).split(separator: "\n").map(String.init)
+    #expect(lines.count == 5 && lines[0] == "#EXTM3U" && lines[1].hasPrefix("#EXTINF:201,Sóng - Rock") && lines[2] == first.path && lines[4] == "/b.flac")
+    // What is written can be read back as the same key.
+    #expect((0..<24).allSatisfy { MusicalKey(parsing: MusicalKey(rawValue: $0)!.shortName)?.rawValue == $0 })
+}
+
 @Test func idleQueue() {
     /// `done` is the version that each job last ran at.
     func song(_ path: String, artist: String, played: Double? = nil, done: (analysis: Int, instruments: Int, vibe: Int)? = nil) -> Track {
@@ -271,9 +339,10 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // A file that was edited keeps its history and results until it is done again.
     var edited = track("done", bpm: nil, key: nil), old = songs[6]
     old.instruments = [.saxophone]
+    old.ending = SongEdge(bpm: 90, key: nil)
     edited.keepHistory(from: old)
     #expect(edited.instruments == [.saxophone] && edited.instrumentsVersion == 0 && edited.needsInstruments)
-    #expect(edited.lastPlayed == songs[6].lastPlayed && edited.detectedBPM == 100 && edited.detectedKey == songs[6].detectedKey)
+    #expect(edited.ending?.bpm == 90 && edited.lastPlayed == songs[6].lastPlayed && edited.detectedBPM == 100 && edited.detectedKey == songs[6].detectedKey)
     #expect(edited.vibeVersion == 0 && edited.needsVibe && edited.analysisVersion == 0 && edited.needsAnalysis)
 }
 

@@ -145,15 +145,17 @@ struct SongDetail: View {
                 Spacer()
                 Toggle("Include half and double time", isOn: $halfAndDouble).toggleStyle(.checkbox)
             }
-            if let bpm = track.bpm(preferTags: library.preferTags)?.value, let key = track.key(preferTags: library.preferTags)?.value {
-                Text("\(number(bpm * (1 - MixMatch.tempoRange)))–\(number(bpm * (1 + MixMatch.tempoRange))) BPM (±6%), in \(mixableKeys(key))")
+            if let whole = track.mixing(at: nil, preferTags: library.preferTags), let end = track.mixing(at: track.ending, preferTags: library.preferTags) {
+                let ends = place(bpm: end.bpm == whole.bpm ? nil : end.bpm, key: end.key == whole.key ? nil : end.key)
+                Text((ends.map { "This song ends \($0), so these start at " } ?? "")
+                     + "\(number(end.bpm * (1 - MixMatch.tempoRange)))–\(number(end.bpm * (1 + MixMatch.tempoRange))) BPM (±6%), in \(mixableKeys(end.key))")
                     .foregroundStyle(.secondary)
                 if matches.isEmpty {
                     Text("Nothing in your library is in this range.").foregroundStyle(.secondary)
                 }
                 ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
                     SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
-                            note: match.relation.label, vibe: library.vibes.comparison(of: match.id, with: id), tempo: tempoLabel(match),
+                            note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), tempo: tempoLabel(match),
                             open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
                 }
                 if matches.count > 12 {
@@ -227,6 +229,12 @@ struct SongDetail: View {
             .sorted { $0.0 < $1.0 }.map(\.1).formatted(.list(type: .or))
     }
 
+    /// Such as "at 101 BPM in 7A".
+    private func place(bpm: Double?, key: MusicalKey?) -> String? {
+        let parts = [bpm.map { "at \(number($0)) BPM" }, key.map { "in \($0.camelot)" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
     private func tempoLabel(_ match: MixMatch) -> String {
         let change = match.tempoChange.formatted(.percent.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))
         return match.isHalfOrDouble ? "\(change), half/double" : change
@@ -238,6 +246,8 @@ private struct SongRow: View {
     let preferTags: Bool
     let playing: Bool
     let note: String
+    /// How it starts, if that isn't the BPM and key shown.
+    var starts: String?
     /// How its vibe compares with the page's song.
     var vibe: String?
     let tempo: String?
@@ -258,6 +268,7 @@ private struct SongRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(note)
+                        if let starts { Text(starts).help("Matched by how it starts, which isn’t the BPM or key it has most of the time") }
                         if let vibe { Text(vibe).help(vibe) }
                     }
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 175, alignment: .leading)

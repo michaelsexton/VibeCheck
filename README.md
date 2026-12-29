@@ -1,9 +1,9 @@
-# Music Library
+# VibeCheck
 
 A native Mac app that builds a library from folders you choose, detects the key and BPM of each
 song, and finds similar artists. It never changes your music files.
 
-    scripts/build-app.sh     # builds "build/Music Library.app"
+    scripts/build-app.sh     # builds "build/VibeCheck.app"
     scripts/test.sh          # runs the tests
     swift scripts/make-icon.swift   # redraws the app icon after editing that script
 
@@ -24,8 +24,10 @@ application, use the callback URL `http://localhost:43117/musicbrainz`.
 
 ## Song page
 
-Double-click a song to see it. "Mixes well" lists songs within ±6% of its BPM whose key is the
-same, the relative major/minor, or one step either way on the Camelot wheel. Similar songs combine
+Double-click a song to see it. "Mixes well" lists songs to play after it: those that start within ±6% of the
+BPM it ends at, in the same key, the relative major/minor, or one step either way on the Camelot wheel. For
+most songs that is simply their BPM and key; where a song changes on the way, the page says how it ends or a match
+"Starts at 101 BPM" or "Starts in 7A". Similar songs combine
 how songs sound to CLAP (below) with ListenBrainz, Deezer and Last.fm suggestions.
 
 While a song is loaded, a player stays at the bottom of every view. Hide or show it with the toolbar
@@ -54,12 +56,13 @@ Add to Wanted keeps them on a list in the sidebar.
 
 The song page draws the waveform, colored by key, with the BPM above it and the key below it wherever
 they change. This is worked out when you first open a song's page, usually in under a second, and then
-kept. It isn't done for songs over 30 minutes.
+kept. It isn't done for songs over 30 minutes. How each song starts and ends, for "Mixes well", is worked out along
+with its BPM and key, except for songs over 15 minutes. That takes about a third of a second a song, most of it decoding.
 
 It was checked by raising or lowering the pitch and speed of the second half of 180 songs by one to three
-semitones: 89% of the tempo changes were found and 54% of the key changes, usually within
-four seconds. Untouched, 4 of those songs were said to change key and one tempo ("Welcome to the Jungle", which
-does). It would rather miss a change than invent one, and sections under 16 seconds are left out.
+semitones: 89% of the tempo changes were found, usually within four seconds, and 70% of the key changes
+within eight. Untouched, about 7% of those songs were said to change key and one tempo ("Welcome to the Jungle",
+which does). It would rather miss a change than invent one, and sections under 16 seconds are left out.
 
 ## Instruments
 
@@ -90,6 +93,12 @@ library apart on a scale. Matches with the same vibe come first, then the rest, 
 Under My Vibes you can name a vibe and give it example songs; the app lists the songs closest to what
 the examples share. Adding good matches as examples sharpens it.
 
+Export to Playlist, on a vibe's page or by right-clicking it, saves the examples and the songs listed after them. M3U8
+opens in most DJ apps; in rekordbox, use File > Import > Import Playlist. The rekordbox XML also has each song's BPM and
+key, but can't be imported that way: choose it in Preferences > Advanced > Database > rekordbox xml, and show it
+with Preferences > View > Layout > rekordbox xml. Both point to the files
+where they are now.
+
 CLAP was no better than guessing "House" at naming genres, so it isn't used for that. It is LAION's
 `larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.
 
@@ -109,19 +118,22 @@ every row on each change.
 ## Layout
 
 - `Sources/MusicCore`: analysis, scanning, storage and service clients
-- `Sources/MusicLibrary`: the SwiftUI app
+- `Sources/VibeCheck`: the SwiftUI app
 - `Models`: the converted CLAP model and the directions of the vibe scales
 - `Sources/music-analyze`: command-line tool for single files, similarity lookups and benchmarks
 
 ## Detection accuracy
 
 The benchmark layers GarageBand's labelled Apple Loops into mixes. On the held-out half (118):
-BPM exact 91% (100% allowing half/double time); key exact 71%, exact or mix-compatible 85%.
+BPM exact 91% (100% allowing half/double time); key exact 81%, exact or mix-compatible 88%.
 Loops repeat perfectly, so expect lower BPM accuracy on live recordings.
 
-The key profiles in `KeyDetector` were learned by logistic regression on random mixes of the other
-half's loops, with minor keys weighted to 80%. They lean toward minor, so major keys are missed
-more often.
+The key comes from two small convolutional networks (`KeyNetwork`, 45,000 weights each) that look at a spectrum
+with three bands to the semitone and score every key with the same weights. They were trained in PyTorch on random
+mixes of the other half's loops (55%) and 500 generated chord progressions (45%), all transposed at random, with
+random equalization, noise and drums. Loops are weighted to 60% minor; the progressions are half major,
+which the loops have few of. On 100 more progressions 96% are exact. Of 57 songs with key tags, nearly
+all of them minor house, 44 match the tag exactly and 50 are mix-compatible.
 
     python3 scripts/benchmark-manifest.py build/benchmark.json
     swift run -c release music-analyze --benchmark build/benchmark.json

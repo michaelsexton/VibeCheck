@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "MusicLibrary",
+    name: "VibeCheck",
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "MusicCore", linkerSettings: [.linkedLibrary("sqlite3")]),
-        .executableTarget(name: "MusicLibrary", dependencies: ["MusicCore"]),
+        .executableTarget(name: "VibeCheck", dependencies: ["MusicCore"]),
         .executableTarget(name: "music-analyze", dependencies: ["MusicCore"]),
         .testTarget(name: "MusicCoreTests", dependencies: ["MusicCore"]),
     ]
