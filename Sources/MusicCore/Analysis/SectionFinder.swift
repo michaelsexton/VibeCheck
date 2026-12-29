@@ -32,17 +32,19 @@ public struct SongSections: Codable, Equatable, Sendable {
     var opening: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.first?.bpm : nil, key: keys.count > 1 ? keys.first?.key : nil) }
     var ending: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.last?.bpm : nil, key: keys.count > 1 ? keys.last?.key : nil) }
 
-    /// Counts tempos in half or double time if that is closer to the song's known BPM.
+    /// Counts tempos in half or double time if that is closer to the song's known BPM. A song that keeps one
+    /// tempo simply has the known one, as that was heard in much more than a short window at a time.
     public func counted(like bpm: Double?) -> SongSections {
         let ends = tempos.dropFirst().map(\.start) + [duration]
         guard let bpm, let main = zip(tempos, ends).max(by: { $0.1 - $0.0.start < $1.1 - $1.0.start })?.0.bpm else { return self }
-        let octave = pow(2, log2(bpm / main).rounded())
+        let factor = tempos.count == 1 ? bpm / main : pow(2, log2(bpm / main).rounded())
         var result = self
         for i in tempos.indices {
-            result.tempos[i].bpm *= octave
-            result.tempos[i].slowest *= octave
-            result.tempos[i].fastest *= octave
+            result.tempos[i].bpm *= factor
+            result.tempos[i].slowest *= factor
+            result.tempos[i].fastest *= factor
         }
+        if tempos.count == 1 { result.tempos[0].bpm = bpm }
         return result
     }
 }

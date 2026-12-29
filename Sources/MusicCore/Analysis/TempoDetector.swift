@@ -11,13 +11,35 @@ enum TempoDetector {
         let fps = sampleRate / Double(hop)
         guard let rhythm = Rhythm(onsetEnvelope(samples, sampleRate: sampleRate), fps: fps) else { return nil }
         var best = (bpm: 0.0, score: -Double.infinity)
-        for bpm in stride(from: 55.0, through: 210.0, by: 0.25) {
+        for bpm in stride(from: slowest, through: fastest, by: 0.25) {
             let score = rhythm.score(bpm)
             if score > best.score { best = (bpm, score) }
         }
         guard best.score > 0 else { return nil }
-        let exact = rhythm.refine(best.bpm)
+        let exact = rhythm.refine(betterRival(of: best.bpm, in: rhythm) ?? best.bpm)
         return Result(bpm: rounded(exact), confidence: rhythm.confidence(exact))
+    }
+
+    private static let slowest = 55.0, fastest = 210.0
+
+    /// The preference for tempos people tend to tap is for choosing between half and double time, but it can also
+    /// favor a tempo that is off by a third or a quarter. One of those that clearly fits better is the right one.
+    private static func betterRival(of bpm: Double, in rhythm: Rhythm) -> Double? {
+        func isPossible(_ bpm: Double) -> Bool { (slowest...fastest).contains(bpm) }
+        var best = (bpm: 0.0, fit: 1.1 * rhythm.comb(bpm))
+        for ratio in [2.0 / 3, 3.0 / 4, 4.0 / 3, 3.0 / 2] {
+            for octave in [0.5, 1, 2] {
+                for nudge in [0.99, 0.995, 1, 1.005, 1.01] {
+                    let rival = bpm * ratio * octave * nudge
+                    guard isPossible(rival) else { continue }
+                    let fit = rhythm.comb(rival)
+                    if fit > best.fit { best = (rival, fit) }
+                }
+            }
+        }
+        let rival = best.bpm
+        guard rival > 0 else { return nil }
+        return [rival / 2, rival, rival * 2].filter(isPossible).max { rhythm.score($0) < rhythm.score($1) }
     }
 
     /// Most produced music sits on a whole-number tempo.
@@ -55,7 +77,7 @@ enum TempoDetector {
         /// that syncopated drums otherwise cause. The prior resolves half/double-time ambiguity
         /// toward the tempo people tend to tap.
         func score(_ bpm: Double) -> Double {
-            let octaves = log2(bpm / 110)
+            let octaves = log2(bpm / 112)
             return comb(bpm) * exp(-0.5 * pow(octaves / 0.75, 2))
         }
 
