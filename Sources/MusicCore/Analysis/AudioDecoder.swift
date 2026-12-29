@@ -22,6 +22,17 @@ enum AudioDecoder {
 
     /// Decodes `count` mono excerpts spread through the file, or the whole file if it's shorter than one.
     static func decodeExcerpts(url: URL, sampleRate: Double, count: Int, seconds: Double) async throws -> [[Float]] {
+        func start(_ i: Int, of duration: Double) -> Double { (duration - seconds) * (0.08 + 0.84 * Double(i) / Double(max(1, count - 1))) }
+        if let reader = ExcerptReader(url: url, sampleRate: sampleRate), reader.duration > seconds {
+            var excerpts: [[Float]] = []
+            for i in 0..<count {
+                try Task.checkCancellation()
+                guard let excerpt = reader.mono(from: start(i, of: reader.duration), seconds: seconds), !excerpt.isEmpty else { break }
+                excerpts.append(excerpt)
+            }
+            if excerpts.count == count { return excerpts }
+        }
+        // Slower, but reads some files that the above can't.
         // Without this, positions in some MP3s are only estimates.
         let (asset, track, duration) = try await open(url, precise: true)
         // The system's own mono mix is 3 dB louder than the average of the channels, so mix here instead.
@@ -33,10 +44,7 @@ enum AudioDecoder {
             return (0..<samples.count / 2).map { (samples[2 * $0] + samples[2 * $0 + 1]) / 2 }
         }
         guard duration > seconds else { return [try mono(nil)] }
-        return try (0..<count).map { i in
-            let position = 0.08 + 0.84 * Double(i) / Double(max(1, count - 1))
-            return try mono(((duration - seconds) * position, seconds))
-        }
+        return try (0..<count).map { try mono((start($0, of: duration), seconds)) }
     }
 
     private static func open(_ url: URL, precise: Bool = false) async throws -> (AVURLAsset, AVAssetTrack, duration: Double) {

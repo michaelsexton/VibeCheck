@@ -259,7 +259,16 @@ final class LibraryModel {
     private func workWhenIdle() {
         guard let store else { return }
         Task {
+            // Many Macs sleep a minute after their display does, which can be before the work gets to start.
+            var staysAwake: (any NSObjectProtocol)?
             while !Task.isCancelled {
+                let isNeeded = Idle.hasPower && (isWorking || allDone != choice)
+                if isNeeded, staysAwake == nil {
+                    staysAwake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Songs are waiting to be analyzed")
+                } else if !isNeeded, let activity = staysAwake {
+                    ProcessInfo.processInfo.endActivity(activity)
+                    staysAwake = nil
+                }
                 if idleWork == nil, !isWorking, Idle.isIdle, allDone != choice {
                     idleWork = Task {
                         await work(through: store)
@@ -282,10 +291,7 @@ final class LibraryModel {
         guard !Task.isCancelled else { return }
         guard !batches.isEmpty else { return allDone = choice }
 
-        // Keeps the Mac, though not its display, from going to sleep in the middle.
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Analyzing songs")
         defer {
-            ProcessInfo.processInfo.endActivity(activity)
             libraryChanged()
             if batches.contains(where: { $0.job == .vibe }) { vibeRefresher.now() }
         }
@@ -333,7 +339,7 @@ final class LibraryModel {
     private func hear(_ songs: [Track.ID], _ store: LibraryStore) async throws {
         guard let modelFolder else { return }
         let listener = try await Task.detached(priority: .utility) { try VibeListener(folder: modelFolder) }.value
-        try await process(songs, named: "Hearing the vibe of", atOnce: 3, store: store) { url in
+        try await process(songs, named: "Hearing the vibe of", atOnce: min(cores, 5), store: store) { url in
             let vibe = try? await listener.listen(to: url)
             if vibe == nil, !isInReach(url) { return Finding() }
             return Finding(vibe: vibe) { $0.vibeVersion = VibeListener.version }

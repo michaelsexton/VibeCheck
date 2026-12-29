@@ -329,11 +329,11 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     ]
     let first = ["example", "played lately", "played", "changed"], last = ["same artist", "other"]
     let batches = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: true)
-    #expect(batches.map(\.job) == [.analysis, .instruments, .vibe, .analysis, .instruments, .vibe])
+    #expect(batches.map(\.job) == [.analysis, .instruments, .vibe, .vibe, .analysis, .instruments])
     #expect(batches.map(\.songs) == [first, first, ["example", "unheard"] + first.dropFirst(), last, last, last])
     // Leaving out unplayed songs still finds every song's BPM, key and instruments.
     let fewer = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: false)
-    #expect(fewer == Array(batches.prefix(5)))
+    #expect(fewer == batches.prefix(3) + batches.suffix(2))
     #expect(IdleQueue.batches([songs[6]], examples: [], vibesOfUnplayed: true).isEmpty)
 
     // A file that was edited keeps its history and results until it is done again.

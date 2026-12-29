@@ -49,7 +49,9 @@ BPM, key, instruments and vibe are worked out only while the app is open, the Ma
 it for five minutes (or its display is asleep). Work stops within a couple of seconds when someone
 returns. Examples in My Vibes come first, then songs you've played, then songs done before whose files
 have changed; these get all of it before any others. Next are songs by artists you've played,
-then the rest in a fixed shuffle. Settings can leave out the vibes of those last two groups.
+then the rest in a fixed shuffle; for these two groups, all vibes come first, then BPM and key, then instruments.
+Settings can leave out their vibes. While songs are waiting and the Mac is plugged in, the app keeps it from going to
+sleep by itself, though not its display.
 
 Suggested songs and artists you don't have open a page of their own, tagged "Not in library", with details from
 MusicBrainz and Deezer and links to hear or buy them. "Open in" leads to the exact page;
@@ -86,7 +88,7 @@ are relative to your library, so they shift as it grows, and need at least 20 so
 in Songs filters by them; a song counts as dark, say, if it is in the darkest third.
 
 They come from CLAP, a model that matches music with descriptions of it. It runs on this Mac and
-averages eight ten-second excerpts per song. The model (140 MB) is not in version control. Without
+averages eight ten-second excerpts per song, at about ten songs a second on an M4. The model (140 MB) is not in version control. Without
 it the app still builds, minus these features; `scripts/convert-clap.py` explains how to make it.
 Converted and original agree closely on a 360-song library (median similarity 0.999).
 

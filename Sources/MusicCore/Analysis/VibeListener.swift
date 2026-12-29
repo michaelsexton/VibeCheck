@@ -36,8 +36,10 @@ public final class VibeListener: Sendable {
     }
 
     private func hear(_ audio: [Float]) async throws -> [Float] {
-        let input = MLShapedArray(scalars: audio, shape: [1, Self.samples])
-        let features = try MLDictionaryFeatureProvider(dictionary: ["audio": MLMultiArray(input)])
+        // Copied directly, because going through MLShapedArray takes several times as long as the model does.
+        let input = try MLMultiArray(shape: [1, NSNumber(value: Self.samples)], dataType: .float32)
+        input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, _ in _ = buffer.update(from: audio) }
+        let features = try MLDictionaryFeatureProvider(dictionary: ["audio": input])
         guard let output = try await model.prediction(from: features).featureValue(for: "vector")?.multiArrayValue,
               output.count == Self.size else { throw AnalysisError.decodeFailed("unexpected model output") }
         return (0..<Self.size).map { output[$0].floatValue }

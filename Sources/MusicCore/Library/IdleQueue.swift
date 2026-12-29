@@ -40,7 +40,8 @@ public enum IdleQueue {
         let vibes = tracks.filter(\.needsVibe).map { entry($0, doneBefore: $0.vibeVersion != nil) }
         return [
             batch(.analysis, analysis) { $0.tier < 3 }, batch(.instruments, instruments) { $0.tier < 3 }, batch(.vibe, vibes) { $0.tier < 3 },
-            batch(.analysis, analysis) { $0.tier >= 3 }, batch(.instruments, instruments) { $0.tier >= 3 }, batch(.vibe, vibes) { $0.tier >= 3 && vibesOfUnplayed },
+            // Vibes are the quickest, and matches are ranked by them.
+            batch(.vibe, vibes) { $0.tier >= 3 && vibesOfUnplayed }, batch(.analysis, analysis) { $0.tier >= 3 }, batch(.instruments, instruments) { $0.tier >= 3 },
         ].filter { !$0.songs.isEmpty }
     }
 
