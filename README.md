@@ -1,7 +1,11 @@
+<img src="docs/icon.png" width="128" alt="VibeCheck icon: a blushing record wearing headphones">
+
 # VibeCheck
 
 A native Mac app that builds a library from folders you choose, detects the key and BPM of each
 song, and finds similar artists. It never changes your music files.
+
+![A song's page in VibeCheck, with its waveform, key, vibe, instruments and songs that mix well](docs/screenshot.webp)
 
     scripts/build-app.sh     # builds "build/VibeCheck.app"
     scripts/test.sh          # runs the tests

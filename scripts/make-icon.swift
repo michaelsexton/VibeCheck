@@ -1,5 +1,5 @@
 // Draws the app icon, a bashful record wearing headphones: swift scripts/make-icon.swift
-// Writes Resources/AppIcon.icns, or a single PNG if given a path ending in .png and a size.
+// Writes Resources/AppIcon.icns and the README's docs/icon.png, or a single PNG if given a path ending in .png and a size.
 import AppKit
 
 func color(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
@@ -117,8 +117,9 @@ if arguments.count == 3, let pixels = Int(arguments[2]) {
         try png(points).write(to: set.appending(path: "icon_\(points)x\(points).png"))
         try png(points * 2).write(to: set.appending(path: "icon_\(points)x\(points)@2x.png"))
     }
+    try png(256).write(to: root.appending(path: "docs/icon.png"))
     let tool = try Process.run(URL(fileURLWithPath: "/usr/bin/iconutil"),
                                arguments: ["-c", "icns", set.path, "-o", root.appending(path: "Resources/AppIcon.icns").path])
     tool.waitUntilExit()
-    print(tool.terminationStatus == 0 ? "Wrote Resources/AppIcon.icns" : "iconutil failed")
+    print(tool.terminationStatus == 0 ? "Wrote Resources/AppIcon.icns and docs/icon.png" : "iconutil failed")
 }
