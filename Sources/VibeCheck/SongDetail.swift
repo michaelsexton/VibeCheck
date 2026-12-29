@@ -157,10 +157,13 @@ struct SongDetail: View {
                 if matches.isEmpty {
                     Text(found.matches.isEmpty ? "Nothing in your library is in this range." : "None of the \(found.matches.count) songs in this range are known to be in a related genre.").foregroundStyle(.secondary)
                 }
-                ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
-                    SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
-                            note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: tempoLabel(match),
-                            open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
+                // Hundreds of songs can match, so only the rows on screen are made.
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
+                        SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
+                                note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: tempoLabel(match),
+                                open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
+                    }
                 }
                 if matches.count > 12 {
                     Button(showAllMatches ? "Show Fewer" : "Show All \(matches.count)") { showAllMatches.toggle() }.buttonStyle(TintedLink())
