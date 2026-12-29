@@ -339,6 +339,44 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(unknown.compare(untagged, with: tagged) == nil)
 }
 
+/// Waiting for audio on every one of Swift's threads at once used to stop everything for good.
+@Test(.timeLimit(.minutes(1))) func readsManyFilesAtOnce() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44100 * 8)!
+    buffer.frameLength = buffer.frameCapacity
+    do { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
+    let lengths = try await withThrowingTaskGroup(of: Int.self) { group in
+        for _ in 0..<ProcessInfo.processInfo.activeProcessorCount * 4 {
+            group.addTask { try await AudioDecoder.decodeMono(url: url, sampleRate: 22050, maxSeconds: 900).count }
+        }
+        return try await group.reduce(into: []) { $0.append($1) }
+    }
+    #expect(lengths.allSatisfy { abs($0 - 22050 * 8) < 100 })
+    // Being stopped is reported as that, whether or not reading had begun.
+    let stopped = Task { try await AudioDecoder.decodeMono(url: url, sampleRate: 22050, maxSeconds: 900) }
+    stopped.cancel()
+    await #expect(throws: (any Error).self) { try await stopped.value }
+}
+
+@Test func checksInOneGo() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp3")
+    try Data("not music".utf8).write(to: url)
+    let checker = SongChecker(listener: nil)
+    var song = track(url.path, bpm: nil, key: nil)
+    // Without the model, only the vibe is left for another time.
+    let damaged = try await checker.check(url, Set(SongChecker.Job.allCases))
+    damaged.apply(to: &song)
+    #expect(!damaged.isComplete && !song.needsAnalysis && !song.needsInstruments && song.needsVibe && song.analysisError != nil)
+    // A file that is out of reach is tried again.
+    try FileManager.default.removeItem(at: url)
+    var missing = track(url.path, bpm: nil, key: nil)
+    let nothing = try await checker.check(url, Set(SongChecker.Job.allCases))
+    nothing.apply(to: &missing)
+    #expect(!nothing.isComplete && missing.needsAnalysis && missing.needsInstruments && missing.needsVibe)
+}
+
 @Test func idleQueue() {
     /// `done` is the version that each job last ran at.
     func song(_ path: String, artist: String, played: Double? = nil, done: (analysis: Int, instruments: Int, vibe: Int)? = nil) -> Track {
@@ -356,14 +394,18 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         song("played", artist: "B", played: 1), song("played lately", artist: "B", played: 2), song("example", artist: "F"),
         song("done", artist: "B", played: 3, done: now), song("unheard", artist: "G", played: 4, done: (now.analysis, now.instruments, 0)),
     ]
-    let first = ["example", "played lately", "played", "changed"], last = ["same artist", "other"]
-    let batches = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: true)
-    #expect(batches.map(\.job) == [.analysis, .instruments, .vibe, .vibe, .analysis, .instruments])
-    #expect(batches.map(\.songs) == [first, first, ["example", "unheard"] + first.dropFirst(), last, last, last])
+    let all = Set(SongChecker.Job.allCases)
+    let items = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, vibesOfUnplayed: true)
+    #expect(items.map(\.song) == ["example", "unheard", "played lately", "played", "changed", "same artist", "other"])
+    // Each song gets only what it still needs, all at once.
+    #expect(items.map(\.jobs) == [all, [.vibe], all, all, all, all, all])
     // Leaving out unplayed songs still finds every song's BPM, key and instruments.
-    let fewer = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: false)
-    #expect(fewer == batches.prefix(3) + batches.suffix(2))
-    #expect(IdleQueue.batches([songs[6]], examples: [], vibesOfUnplayed: true).isEmpty)
+    let fewer = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, vibesOfUnplayed: false)
+    #expect(fewer.map(\.song) == items.map(\.song) && fewer.prefix(5) == items.prefix(5))
+    #expect(fewer.suffix(2).allSatisfy { $0.jobs == [.analysis, .instruments] })
+    // Without the model, a song that only lacks a vibe has nothing left to do.
+    #expect(!IdleQueue.items(songs, examples: [], hearsVibes: false, vibesOfUnplayed: true).contains { $0.song == "unheard" || $0.jobs.contains(.vibe) })
+    #expect(IdleQueue.items([songs[6]], examples: [], hearsVibes: true, vibesOfUnplayed: true).isEmpty)
 
     // A file that was edited keeps its history and results until it is done again.
     var edited = track("done", bpm: nil, key: nil), old = songs[6]

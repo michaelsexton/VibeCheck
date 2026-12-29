@@ -183,22 +183,10 @@ final class LibraryModel {
 
     // MARK: Idle work
 
-    /// What was learned about a song.
-    private struct Finding: Sendable {
-        var vibe: [Float]?
-        var change: @Sendable (inout Track) -> Void
-
-        /// Without a change, the song is left to be tried again another time.
-        init(vibe: [Float]? = nil, change: @escaping @Sendable (inout Track) -> Void = { _ in }) {
-            self.vibe = vibe
-            self.change = change
-        }
-    }
-
-    private func process(_ songs: [Track.ID], named name: String, atOnce width: Int, store: LibraryStore,
-                         _ work: @escaping @Sendable (URL) async -> Finding) async throws {
-        var pending = songs[...]
-        progressName = name
+    /// Works out everything still to be done for each song before going on to the next.
+    private func check(_ items: [IdleQueue.Item], with checker: SongChecker, _ store: LibraryStore) async throws {
+        var pending = items[...]
+        progressName = "Checking"
         analysisDone = 0
         analysisTotal = pending.count
         defer { analysisTotal = 0; analysisDone = 0 }
@@ -207,20 +195,19 @@ final class LibraryModel {
         var lastSave = ContinuousClock.now
 
         do {
-            try await withThrowingTaskGroup(of: (Track.ID, Finding).self) { group in
+            try await withThrowingTaskGroup(of: (Track.ID, SongChecker.Findings).self) { group in
                 func startNext() {
-                    guard let path = pending.popFirst() else { return }
-                    group.addTask(priority: .utility) { (path, await work(URL(fileURLWithPath: path))) }
+                    guard let item = pending.popFirst() else { return }
+                    group.addTask(priority: .utility) { (item.song, try await checker.check(URL(fileURLWithPath: item.song), item.jobs)) }
                 }
-                for _ in 0..<width { startNext() }
-                while let (path, finding) = try await group.next() {
-                    // A cancelled decode is not a verdict on the file.
+                for _ in 0..<atOnce { startNext() }
+                while let (path, findings) = try await group.next() {
                     try Task.checkCancellation()
                     if var track = tracks[path] {
-                        finding.change(&track)
+                        findings.apply(to: &track)
                         tracks[path] = track
                         finished.append(track)
-                        vibes[path] = finding.vibe
+                        vibes[path] = findings.vibe
                     }
                     analysisDone += 1
                     if ContinuousClock.now - lastSave > .seconds(1) {
@@ -229,6 +216,7 @@ final class LibraryModel {
                         vibes = [:]
                         listRefresher.occasionally()
                         groupRefresher.occasionally()
+                        vibeRefresher.occasionally()
                         lastSave = .now
                     }
                     startNext()
@@ -284,78 +272,56 @@ final class LibraryModel {
 
     private func work(through store: LibraryStore) async {
         let tracks = tracks, choice = choice, canHearVibes = canHearVibes
-        let batches = await Task.detached(priority: .utility) {
-            IdleQueue.batches(tracks.values, examples: choice.examples, vibesOfUnplayed: choice.vibesOfUnplayed)
-                .filter { canHearVibes || $0.job != .vibe }
+        let items = await Task.detached(priority: .utility) {
+            IdleQueue.items(tracks.values, examples: choice.examples, hearsVibes: canHearVibes, vibesOfUnplayed: choice.vibesOfUnplayed)
         }.value
         guard !Task.isCancelled else { return }
-        guard !batches.isEmpty else { return allDone = choice }
+        guard !items.isEmpty else { return allDone = choice }
 
         defer {
             libraryChanged()
-            if batches.contains(where: { $0.job == .vibe }) { vibeRefresher.now() }
+            vibeRefresher.now()
         }
-        var problem: (any Error)?
-        for batch in batches {
-            do {
-                switch batch.job {
-                case .analysis: try await analyze(batch.songs, store)
-                case .instruments: try await findInstruments(batch.songs, store)
-                // If the model doesn't work, it won't for the next batch either.
-                case .vibe: if problem == nil { try await hear(batch.songs, store) }
-                }
-            } catch is CancellationError {
-                return
-            } catch { problem = error }
-        }
+        do {
+            // If the model doesn't work, the rest still can.
+            let (checker, problem) = await checker()
+            try await check(items, with: checker, store)
+            if let problem { errorMessage = problem.localizedDescription }
+        } catch is CancellationError {
+            return
+        } catch { errorMessage = error.localizedDescription }
         // Not to be repeated, or fail again, until something changes.
         allDone = self.choice
-        if let problem { errorMessage = problem.localizedDescription }
     }
 
-    /// Leaves a couple of cores free so the Mac stays responsive.
-    private var cores: Int { max(1, ProcessInfo.processInfo.activeProcessorCount - 2) }
-
-    private func analyze(_ songs: [Track.ID], _ store: LibraryStore) async throws {
-        try await process(songs, named: "Finding the BPM and key of", atOnce: cores, store: store) { url in
-            let result: Result<AudioAnalysis, any Error>
-            do { result = .success(try await AudioAnalyzer.analyze(url: url)) } catch { result = .failure(error) }
-            if case .failure = result, !isInReach(url) { return Finding() }
-            return Finding { $0.apply(result) }
-        }
+    private func checker() async -> (SongChecker, problem: (any Error)?) {
+        guard let modelFolder else { return (SongChecker(listener: nil), nil) }
+        do {
+            let listener = try await Task.detached(priority: .utility) { try VibeListener(folder: modelFolder) }.value
+            return (SongChecker(listener: listener), nil)
+        } catch { return (SongChecker(listener: nil), error) }
     }
 
-    private func findInstruments(_ songs: [Track.ID], _ store: LibraryStore) async throws {
-        try await process(songs, named: "Finding the instruments in", atOnce: cores, store: store) { url in
-            let instruments = try? await InstrumentFinder.instruments(in: url)
-            if instruments == nil, !isInReach(url) { return Finding() }
-            return Finding {
-                $0.instruments = instruments
-                $0.instrumentsVersion = InstrumentFinder.version
-            }
-        }
-    }
-
-    private func hear(_ songs: [Track.ID], _ store: LibraryStore) async throws {
-        guard let modelFolder else { return }
-        let listener = try await Task.detached(priority: .utility) { try VibeListener(folder: modelFolder) }.value
-        try await process(songs, named: "Hearing the vibe of", atOnce: min(cores, 5), store: store) { url in
-            let vibe = try? await listener.listen(to: url)
-            if vibe == nil, !isInReach(url) { return Finding() }
-            return Finding(vibe: vibe) { $0.vibeVersion = VibeListener.version }
-        }
-    }
+    /// How many songs to check at once. Each keeps more than one core busy, so more only take up memory; this
+    /// leaves a couple of cores free so the Mac stays responsive.
+    private var atOnce: Int { min(5, max(1, ProcessInfo.processInfo.activeProcessorCount - 2)) }
 
     // MARK: Vibe checks
 
-    /// Songs the user asked to have heard now that haven't been yet.
+    /// Songs the user asked to have checked now that haven't been yet.
     private(set) var vibeChecks: Set<Track.ID> = []
     @ObservationIgnored private var vibeCheckQueue: [Track.ID] = []
     @ObservationIgnored private var isVibeChecking = false
 
-    /// Hears songs right away, whether or not the Mac is idle and they've been heard before.
+    /// Whether everything about a song that can be worked out has been.
+    func isChecked(_ id: Track.ID) -> Bool {
+        guard let track = tracks[id] else { return false }
+        return !track.needsAnalysis && !track.needsInstruments && (!track.needsVibe || !canHearVibes)
+    }
+
+    /// Finds songs' BPM, key, instruments and vibe right away, whether or not the Mac is idle and it's been done before.
     func vibeCheck(_ songs: [Track.ID]) {
-        guard let store, let modelFolder else { return }
+        guard let store else { return }
         vibeCheckQueue += songs.filter { tracks[$0] != nil && vibeChecks.insert($0).inserted }
         guard !isVibeChecking, !vibeCheckQueue.isEmpty else { return }
         isVibeChecking = true
@@ -366,44 +332,51 @@ final class LibraryModel {
                 vibeCheckQueue = []
                 vibeChecks = []
                 isVibeChecking = false
+                libraryChanged()
+                vibeRefresher.now()
             }
             do {
-                let listener = try await Task.detached(priority: .userInitiated) { try VibeListener(folder: modelFolder) }.value
-                var unheard = 0
+                let (checker, problem) = await checker()
+                var failed = 0
                 // More may be asked for just as the last one finishes.
-                repeat { unheard += try await hearNow(listener, store) } while !vibeCheckQueue.isEmpty
-                if unheard == 1 { errorMessage = "One song couldn’t be heard. Its file may be damaged, too short or on a drive that isn’t connected." }
-                if unheard > 1 { errorMessage = "\(unheard.formatted()) songs couldn’t be heard. Their files may be damaged, too short or on a drive that isn’t connected." }
+                repeat { failed += try await checkNow(checker, store) } while !vibeCheckQueue.isEmpty
+                if let problem {
+                    errorMessage = problem.localizedDescription
+                } else if failed > 0 {
+                    errorMessage = (failed == 1 ? "One song couldn’t be fully checked. Its file" : "\(failed.formatted()) songs couldn’t be fully checked. Their files")
+                        + " may be damaged, too short or on a drive that isn’t connected."
+                }
             } catch { errorMessage = error.localizedDescription }
         }
     }
 
-    /// Works through the queue, which may grow meanwhile, and returns how many songs couldn't be heard.
-    private func hearNow(_ listener: VibeListener, _ store: LibraryStore) async throws -> Int {
-        var unheard = 0
-        try await withThrowingTaskGroup(of: (Track.ID, [Float]?).self) { group in
+    /// Works through the queue, which may grow meanwhile, and returns how many songs couldn't be fully checked.
+    private func checkNow(_ checker: SongChecker, _ store: LibraryStore) async throws -> Int {
+        var failed = 0
+        try await withThrowingTaskGroup(of: (Track.ID, SongChecker.Findings).self) { group in
             var running = 0
             while true {
-                while running < min(cores, 5), !vibeCheckQueue.isEmpty {
+                while running < atOnce, !vibeCheckQueue.isEmpty {
                     let id = vibeCheckQueue.removeFirst()
                     running += 1
-                    group.addTask(priority: .userInitiated) { (id, try? await listener.listen(to: URL(fileURLWithPath: id))) }
+                    group.addTask(priority: .userInitiated) { (id, try await checker.check(URL(fileURLWithPath: id), Set(SongChecker.Job.allCases))) }
                 }
-                guard let (id, vibe) = try await group.next() else { break }
+                guard let (id, findings) = try await group.next() else { break }
                 running -= 1
+                if !findings.isComplete { failed += 1 }
                 if var track = tracks[id] {
+                    findings.apply(to: &track)
+                    tracks[id] = track
                     // What was heard before is kept if the file can't be read now.
-                    if let vibe {
-                        track.vibeVersion = VibeListener.version
-                        tracks[id] = track
-                        try await store.save([track], vectors: [id: vibe])
-                    } else { unheard += 1 }
+                    try await store.save([track], vectors: findings.vibe.map { [id: $0] } ?? [:])
                 }
                 vibeChecks.remove(id)
-                if vibeChecks.isEmpty { vibeRefresher.now() } else { vibeRefresher.occasionally() }
+                listRefresher.occasionally()
+                groupRefresher.occasionally()
+                vibeRefresher.occasionally()
             }
         }
-        return unheard
+        return failed
     }
 
     /// Where a song's tempo and key change. Worked out when first asked for, then kept.
@@ -718,9 +691,6 @@ final class LibraryModel {
         return report
     }
 }
-
-/// Whether a file can be read, as opposed to being on a drive that isn't connected.
-private func isInReach(_ url: URL) -> Bool { FileManager.default.isReadableFile(atPath: url.path) }
 
 /// Sorts a table column; songs without a value always go last.
 struct TrackComparator: SortComparator, Hashable, Sendable {

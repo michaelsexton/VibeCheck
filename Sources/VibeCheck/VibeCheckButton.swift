@@ -1,7 +1,7 @@
 import MusicCore
 import SwiftUI
 
-/// Hears songs right away, again if need be, rather than when the Mac is next idle.
+/// Finds songs' BPM, key, instruments and vibe right away, again if need be, rather than when the Mac is next idle.
 struct VibeCheckButton: View {
     enum Subject: String { case song = "Song", album = "Album", artist = "Artist" }
 
@@ -15,14 +15,13 @@ struct VibeCheckButton: View {
             Button { library.vibeCheck(songs) } label: {
                 Label("Vibe Check this \(subject.rawValue)", systemImage: "waveform.badge.magnifyingglass")
             }
-            .disabled(left > 0 || songs.isEmpty || !library.canHearVibes)
-            .help(library.canHearVibes ? "Listens now instead of waiting for your Mac to be idle, even to songs heard before"
-                  : "This copy of the app was built without the model that hears vibes")
+            .disabled(left > 0 || songs.isEmpty)
+            .help("Finds the BPM, key, instruments\(library.canHearVibes ? " and vibe" : "") now instead of waiting for your Mac to be idle, even if that’s been done before")
             if left > 0 {
                 ProgressView().controlSize(.small)
-                Text(songs.count == 1 ? "Listening…" : "Listening, \(left.formatted()) to go…").foregroundStyle(.secondary).monospacedDigit()
-            } else if subject != .song, library.canHearVibes {
-                Text("\(songs.count { library.vibes.contains($0) }.formatted()) of \(songs.count.formatted()) heard").foregroundStyle(.secondary)
+                Text(songs.count == 1 ? "Checking…" : "Checking, \(left.formatted()) to go…").foregroundStyle(.secondary).monospacedDigit()
+            } else if subject != .song {
+                Text("\(songs.count { library.isChecked($0) }.formatted()) of \(songs.count.formatted()) checked").foregroundStyle(.secondary)
             }
         }
         .fixedSize()

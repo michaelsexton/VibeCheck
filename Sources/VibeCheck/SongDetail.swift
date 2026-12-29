@@ -133,7 +133,7 @@ struct SongDetail: View {
                     .foregroundStyle(.secondary).textSelection(.enabled)
                     .help("Recognized from the sound. Synths and samples can pass for real instruments, and quiet ones can be missed.")
             } else {
-                Text(track.needsInstruments ? "Waiting for this song to be listened to, which happens while your Mac is plugged in and idle. Playing it moves it up the queue."
+                Text(track.needsInstruments ? "Waiting for this song to be listened to, which happens while your Mac is plugged in and idle, or now if you vibe check it."
                      : "This song’s instruments couldn’t be worked out.").foregroundStyle(.secondary)
             }
         }
@@ -169,7 +169,7 @@ struct SongDetail: View {
                     Button(showAllMatches ? "Show Fewer" : "Show All \(matches.count)") { showAllMatches.toggle() }.buttonStyle(TintedLink())
                 }
             } else {
-                Text(track.needsAnalysis ? "Waiting for this song’s BPM and key to be found, which happens while your Mac is plugged in and idle. Playing it moves it up the queue." : "This song has no known BPM or key.")
+                Text(track.needsAnalysis ? "Waiting for this song’s BPM and key to be found, which happens while your Mac is plugged in and idle, or now if you vibe check it." : "This song has no known BPM or key.")
                     .foregroundStyle(.secondary)
             }
         }
