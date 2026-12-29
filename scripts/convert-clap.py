@@ -106,7 +106,8 @@ def main(source, out):
         half.log_seen = half.log_seen or op.op_type == "log"
         return allowed
     half.log_seen = False
-    model = ct.convert(traced, inputs=[ct.TensorType("audio", (1, SAMPLES))], outputs=[ct.TensorType("vector")],
+    # The audio must be declared full precision too, or Core ML rounds it to half before any of that.
+    model = ct.convert(traced, inputs=[ct.TensorType("audio", (1, SAMPLES), dtype=np.float32)], outputs=[ct.TensorType("vector")],
                        minimum_deployment_target=ct.target.macOS14, compute_units=ct.ComputeUnit.CPU_AND_NE,
                        compute_precision=ct.transform.FP16ComputePrecision(op_selector=half))
     model.short_description = "Audio half of LAION's larger_clap_music_and_speech (Apache 2.0), converted to Core ML."
