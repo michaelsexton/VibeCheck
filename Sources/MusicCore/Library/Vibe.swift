@@ -180,10 +180,13 @@ public struct VibeIndex: Sendable {
         return phrase.isEmpty ? "Same vibe" : phrase.prefix(1).uppercased() + phrase.dropFirst()
     }
 
-    /// Moves songs with the same vibe as `id` to the front, otherwise keeping the order.
-    public func sameVibeFirst(_ matches: [MixMatch], as id: Track.ID) -> [MixMatch] {
-        let isSame = matches.map { differences(of: $0.id, from: id)?.isEmpty == true }
-        return zip(matches, isSame).filter(\.1).map(\.0) + zip(matches, isSame).filter { !$0.1 }.map(\.0)
+    /// Puts the songs closest to `id` in vibe and genre first, otherwise keeping the order. Each scale on which the
+    /// vibe differs counts as much as one step in genre. Songs not known to be close go after those that are.
+    public func closestFirst(_ matches: [MixMatch], to id: Track.ID, genres: [Track.ID: GenreMatch]) -> [MixMatch] {
+        let ranks = matches.map { match in
+            (differences(of: match.id, from: id)?.count ?? 1) + (genres[match.id]?.closeness ?? .related).rawValue
+        }
+        return matches.indices.sorted { (ranks[$0], $0) < (ranks[$1], $1) }.map { matches[$0] }
     }
 
     private func differences(of other: Track.ID, from id: Track.ID) -> [String]? {

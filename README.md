@@ -94,7 +94,11 @@ Converted and original agree closely on a 360-song library (median similarity 0.
 
 The song page describes a song in words, with its genre ("Dark, calm, dreamy trip hop"), and Mixes well
 says how each match compares: "Same vibe", or "Darker, calmer" where they are at least a third of the
-library apart on a scale. Matches with the same vibe come first, then the rest, each by tempo and key.
+library apart on a scale. Matches closest in vibe and genre come first, and equally close ones go by tempo and key.
+
+Genres are compared with a hand-drawn map of which ones border on each other (`GenreMap`): chillwave is close to dream pop
+and synthpop, related to shoegaze, and far from death metal. It copes with different spellings and with several genres in one tag. A
+song without a useful genre tag gets the one the artist's other songs most often have. "Related genres only" hides the rest.
 
 Under My Vibes you can name a vibe and give it example songs; the app lists the songs closest to what
 the examples share. Adding good matches as examples sharpens it.

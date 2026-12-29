@@ -249,12 +249,15 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(index.comparison(of: "20", with: "10") == "Darker, more intense, groovier")
     #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer, dreamier")
     #expect(index.comparison(of: "12", with: "10") == "Same vibe" && index.comparison(of: "none", with: "10") == nil)
-    // Same vibes move to the front; within each group the closest tempo still leads.
+    // The closest vibes move to the front; among equals the closest tempo still leads.
     let mixes = MixMatch.find(for: track("10", bpm: 100, key: "8A"), in: [
         track("20", bpm: 100, key: "8A"), track("none", bpm: 101, key: "8A"), track("12", bpm: 102, key: "8A"), track("09", bpm: 103, key: "8A"),
     ], preferTags: true, includeHalfAndDouble: false)
     #expect(mixes.map(\.id) == ["20", "none", "12", "09"])
-    #expect(index.sameVibeFirst(mixes, as: "10").map(\.id) == ["12", "09", "20", "none"])
+    #expect(index.closestFirst(mixes, to: "10", genres: [:]).map(\.id) == ["12", "09", "none", "20"])
+    // A genre can outweigh a vibe.
+    let genres = ["none": GenreMatch(closeness: .same, genres: ["house"], isFromArtist: false), "12": GenreMatch(closeness: .distant, genres: ["folk"], isFromArtist: false)]
+    #expect(index.closestFirst(mixes, to: "10", genres: genres).map(\.id) == ["none", "09", "12", "20"])
     #expect(index.summary(of: "00", genre: "Trip Hop") == "Bright, calm, dreamy trip hop")
     #expect(index.summary(of: "00", genre: nil) == "Bright, calm, dreamy" && index.summary(of: "none", genre: "Trip Hop") == nil)
     #expect(index.summary(of: "10", genre: "Electronic;Pop") == "Electronic music without a strong vibe")
@@ -308,6 +311,32 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(lines.count == 5 && lines[0] == "#EXTM3U" && lines[1].hasPrefix("#EXTINF:201,Sóng - Rock") && lines[2] == first.path && lines[4] == "/b.flac")
     // What is written can be read back as the same key.
     #expect((0..<24).allSatisfy { MusicalKey(parsing: MusicalKey(rawValue: $0)!.shortName)?.rawValue == $0 })
+}
+
+@Test func genres() {
+    #expect(GenreMap.strays.isEmpty)
+    #expect(["Hip-Hop", "hip hop", "Hip.Hop", "Rap & Hip-Hop"].allSatisfy { GenreMap.genres(in: $0) == ["hip hop"] })
+    #expect(["Drum & Bass", "Drum 'n' Bass", "D&B", "DnB"].allSatisfy { GenreMap.genres(in: $0) == ["drum & bass"] })
+    #expect(GenreMap.genres(in: "Electronic;Deep House, UK Garage") == ["deep house", "UK garage"])
+    #expect(GenreMap.genres(in: "Electronica") == ["electronic"] && GenreMap.genres(in: "Other").isEmpty && GenreMap.genres(in: nil).isEmpty)
+    func closeness(_ a: String, _ b: String) -> GenreCloseness? {
+        let there = GenreMap.closeness(GenreMap.genres(in: a), GenreMap.genres(in: b)), back = GenreMap.closeness(GenreMap.genres(in: b), GenreMap.genres(in: a))
+        return there == back ? there : nil
+    }
+    #expect(closeness("Chillwave", "chillwave") == .same && closeness("Chillwave", "Dream-Pop") == .close)
+    #expect(closeness("Chillwave", "Shoegaze") == .related && closeness("Chillwave", "Electronic") == .related)
+    #expect(closeness("Chillwave", "Death Metal") == .distant && closeness("Electronic", "Electronic") == .close)
+    #expect(closeness("Chillwave", "Unknown") == nil)
+    // Listing everything doesn't make a song close to everything.
+    #expect(closeness("Chillwave", "Synthpop / Metal / Swing / Grime / Country") == .related)
+
+    var tagged = track("a", bpm: nil, key: nil), untagged = track("b", bpm: nil, key: nil)
+    tagged.genre = "Dream Pop"
+    untagged.genre = "Other"
+    var finder = GenreFinder { _ in [tagged, untagged] }
+    #expect(finder.compare(untagged, with: tagged) == GenreMatch(closeness: .same, genres: ["dream pop"], isFromArtist: true))
+    var unknown = GenreFinder { _ in [untagged] }
+    #expect(unknown.compare(untagged, with: tagged) == nil)
 }
 
 @Test func idleQueue() {

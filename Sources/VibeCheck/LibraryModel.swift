@@ -586,6 +586,7 @@ final class LibraryModel {
     /// What goes with a song, from everything known so far.
     struct Companions: Sendable {
         var matches: [MixMatch] = []
+        var genres: [Track.ID: GenreMatch] = [:]
         var similar: [(track: Track, reasons: [LibrarySimilarity.Reason])] = []
         var elsewhere: [SimilarSong] = []
     }
@@ -599,9 +600,13 @@ final class LibraryModel {
                 artists: artists.flatMap { (groups.byArtist[$0.id] ?? []).prefix(3) })
             // Skip this very song and other copies of it.
             let copies = Set(groups.bySong[SongName.key(title: track.title, artist: track.artist)] ?? []).union([track.id])
+            let matches = MixMatch.find(for: track, in: tracks.values, preferTags: preferTags, includeHalfAndDouble: halfAndDouble)
+            var finder = GenreFinder { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } }
+            var genres: [Track.ID: GenreMatch] = [:]
+            for match in matches { genres[match.id] = finder.compare(match.track, with: track) }
             return Companions(
-                matches: vibes.sameVibeFirst(
-                    MixMatch.find(for: track, in: tracks.values, preferTags: preferTags, includeHalfAndDouble: halfAndDouble), as: track.id),
+                matches: vibes.closestFirst(matches, to: track.id, genres: genres),
+                genres: genres,
                 similar: Array(ranked.lazy.filter { !copies.contains($0.id) }
                     .compactMap { match in tracks[match.id].map { ($0, match.reasons) } }.prefix(12)),
                 elsewhere: Array(suggested.lazy.filter { groups.bySong[$0.id] == nil }.prefix(20)))

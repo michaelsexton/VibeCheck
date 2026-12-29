@@ -13,6 +13,7 @@ struct SongDetail: View {
     let showArtist: (ArtistEntry.ID) -> Void
 
     @AppStorage("mixHalfAndDouble") private var halfAndDouble = false
+    @AppStorage("mixRelatedGenres") private var relatedGenres = false
     @State private var found = LibraryModel.Companions()
     @State private var songs: SongReport?
     @State private var artists: SimilarityReport?
@@ -138,11 +139,13 @@ struct SongDetail: View {
     }
 
     private func mixing(_ track: Track) -> some View {
-        let matches = found.matches
+        let matches = relatedGenres ? found.matches.filter { (found.genres[$0.id]?.closeness ?? .distant) < .distant } : found.matches
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 heading("Mixes well")
                 Spacer()
+                Toggle("Related genres only", isOn: $relatedGenres).toggleStyle(.checkbox)
+                    .help("Leaves out songs in distant genres, and those whose genre isn’t known")
                 Toggle("Include half and double time", isOn: $halfAndDouble).toggleStyle(.checkbox)
             }
             if let whole = track.mixing(at: nil, preferTags: library.preferTags), let end = track.mixing(at: track.ending, preferTags: library.preferTags) {
@@ -151,11 +154,11 @@ struct SongDetail: View {
                      + "\(number(end.bpm * (1 - MixMatch.tempoRange)))–\(number(end.bpm * (1 + MixMatch.tempoRange))) BPM (±6%), in \(mixableKeys(end.key))")
                     .foregroundStyle(.secondary)
                 if matches.isEmpty {
-                    Text("Nothing in your library is in this range.").foregroundStyle(.secondary)
+                    Text(found.matches.isEmpty ? "Nothing in your library is in this range." : "None of the \(found.matches.count) songs in this range are known to be in a related genre.").foregroundStyle(.secondary)
                 }
                 ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
                     SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
-                            note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), tempo: tempoLabel(match),
+                            note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: tempoLabel(match),
                             open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
                 }
                 if matches.count > 12 {
@@ -250,6 +253,8 @@ private struct SongRow: View {
     var starts: String?
     /// How its vibe compares with the page's song.
     var vibe: String?
+    /// How its genre compares.
+    var genre: GenreMatch?
     let tempo: String?
     let open: () -> Void
     let play: () -> Void
@@ -270,6 +275,11 @@ private struct SongRow: View {
                         Text(note)
                         if let starts { Text(starts).help("Matched by how it starts, which isn’t the BPM or key it has most of the time") }
                         if let vibe { Text(vibe).help(vibe) }
+                        if let genre {
+                            let names = genre.genres.joined(separator: ", ")
+                            Text("\(genre.closeness.label): \(names)")
+                                .help(genre.isFromArtist ? "\(names), going by the artist’s other songs because this one has no genre tag" : names)
+                        }
                     }
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 175, alignment: .leading)
                     HStack(spacing: 6) {
