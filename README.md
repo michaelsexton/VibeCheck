@@ -100,6 +100,9 @@ Genres are compared with a hand-drawn map of which ones border on each other (`G
 and synthpop, related to shoegaze, and far from death metal. It copes with different spellings and with several genres in one tag. A
 song without a useful genre tag gets the one the artist's other songs most often have. "Related genres only" hides the rest.
 
+"Vibe Check this Song" (or Album, or Artist) on a page listens right away, again if it has before, without waiting for the Mac
+to be idle or plugged in.
+
 Under My Vibes you can name a vibe and give it example songs; the app lists the songs closest to what
 the examples share. Adding good matches as examples sharpens it.
 

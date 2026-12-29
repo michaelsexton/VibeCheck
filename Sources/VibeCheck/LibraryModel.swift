@@ -346,6 +346,66 @@ final class LibraryModel {
         }
     }
 
+    // MARK: Vibe checks
+
+    /// Songs the user asked to have heard now that haven't been yet.
+    private(set) var vibeChecks: Set<Track.ID> = []
+    @ObservationIgnored private var vibeCheckQueue: [Track.ID] = []
+    @ObservationIgnored private var isVibeChecking = false
+
+    /// Hears songs right away, whether or not the Mac is idle and they've been heard before.
+    func vibeCheck(_ songs: [Track.ID]) {
+        guard let store, let modelFolder else { return }
+        vibeCheckQueue += songs.filter { tracks[$0] != nil && vibeChecks.insert($0).inserted }
+        guard !isVibeChecking, !vibeCheckQueue.isEmpty else { return }
+        isVibeChecking = true
+        Task {
+            let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Vibe check")
+            defer {
+                ProcessInfo.processInfo.endActivity(activity)
+                vibeCheckQueue = []
+                vibeChecks = []
+                isVibeChecking = false
+            }
+            do {
+                let listener = try await Task.detached(priority: .userInitiated) { try VibeListener(folder: modelFolder) }.value
+                var unheard = 0
+                // More may be asked for just as the last one finishes.
+                repeat { unheard += try await hearNow(listener, store) } while !vibeCheckQueue.isEmpty
+                if unheard == 1 { errorMessage = "One song couldn’t be heard. Its file may be damaged, too short or on a drive that isn’t connected." }
+                if unheard > 1 { errorMessage = "\(unheard.formatted()) songs couldn’t be heard. Their files may be damaged, too short or on a drive that isn’t connected." }
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Works through the queue, which may grow meanwhile, and returns how many songs couldn't be heard.
+    private func hearNow(_ listener: VibeListener, _ store: LibraryStore) async throws -> Int {
+        var unheard = 0
+        try await withThrowingTaskGroup(of: (Track.ID, [Float]?).self) { group in
+            var running = 0
+            while true {
+                while running < min(cores, 5), !vibeCheckQueue.isEmpty {
+                    let id = vibeCheckQueue.removeFirst()
+                    running += 1
+                    group.addTask(priority: .userInitiated) { (id, try? await listener.listen(to: URL(fileURLWithPath: id))) }
+                }
+                guard let (id, vibe) = try await group.next() else { break }
+                running -= 1
+                if var track = tracks[id] {
+                    // What was heard before is kept if the file can't be read now.
+                    if let vibe {
+                        track.vibeVersion = VibeListener.version
+                        tracks[id] = track
+                        try await store.save([track], vectors: [id: vibe])
+                    } else { unheard += 1 }
+                }
+                vibeChecks.remove(id)
+                if vibeChecks.isEmpty { vibeRefresher.now() } else { vibeRefresher.occasionally() }
+            }
+        }
+        return unheard
+    }
+
     /// Where a song's tempo and key change. Worked out when first asked for, then kept.
     func sections(of track: Track) async throws -> SongSections {
         guard track.duration <= SectionFinder.longest else { throw SongTooLong() }

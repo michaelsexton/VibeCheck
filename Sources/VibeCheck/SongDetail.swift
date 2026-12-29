@@ -109,6 +109,7 @@ struct SongDetail: View {
             HStack {
                 heading("Vibe")
                 Spacer()
+                VibeCheckButton(subject: .song, songs: [track.id])
                 AddToVibeMenu(songs: [track.id], library: library).fixedSize()
             }
             if let summary = library.vibes.summary(of: id, genre: track.genre) {
@@ -117,7 +118,7 @@ struct SongDetail: View {
                 Text("This compares songs with each other, so it needs at least \(VibeIndex.minimumSongs) that have been heard.").foregroundStyle(.secondary)
             } else {
                 Text(!library.canHearVibes ? "This copy of the app was built without the model that hears vibes."
-                     : track.needsVibe ? "Waiting for this song to be heard, which happens while your Mac is plugged in and idle. Playing it moves it up the queue."
+                     : track.needsVibe ? "Waiting for this song to be heard, which happens while your Mac is plugged in and idle, or now if you vibe check it."
                      : "This song’s vibe couldn’t be worked out.").foregroundStyle(.secondary)
             }
         }
