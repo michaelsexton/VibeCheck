@@ -13,6 +13,7 @@ typealias LoopbackListener = AppleLoopbackListener
 typealias Hash = AppleHash
 typealias Lock = AppleLock
 typealias Drives = AppleDrives
+typealias Zip = AppleZip
 
 #else
 #error("MusicCore has no providers for this system yet")

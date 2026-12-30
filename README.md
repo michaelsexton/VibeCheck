@@ -129,12 +129,10 @@ after, at least two are in each of the four keys that mix (for 10A: 10A, 10B, 9A
 button on a pick does that for just that song, choosing one that mixes with both its neighbors. Refresh goes back to the best, counting songs
 analyzed since.
 
-Export to Playlist, on a vibe's page or by right-clicking it, saves the examples and the songs listed after them, or with VibeMix on, the examples with the songs that fill
-the gaps between them. M3U8
-opens in most DJ apps; in rekordbox, use File > Import > Import Playlist. The rekordbox XML also has each song's BPM and
-key, but can't be imported that way: choose it in Preferences > Advanced > Database > rekordbox xml, and show it
-with Preferences > View > Layout > rekordbox xml. Both point to the files
-where they are now.
+Export, on a vibe's page or by right-clicking it, saves its example songs in their order; what is listed under them isn't included.
+Export Vibe to Playlist writes an M3U that points to the files where they are now; in rekordbox, open it with File > Import > Import
+Playlist. Export Vibe as a Package writes a zip with a copy of each song and an M3U that finds them wherever the folder is put. In there,
+files are numbered and named in plain letters, so that any system can read them; their tags stay as they are.
 
 CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAION's
 `larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.

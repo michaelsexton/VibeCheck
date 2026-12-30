@@ -350,26 +350,39 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
 }
 
 @Test func playlists() throws {
-    var first = track("/Music/A & B/100% \"Sóng\" #1?.mp3", bpm: 122.5, key: "11A")
-    first.title = "Rock & <Roll>\u{1}\nTwo"
-    first.artist = "Sóng"
-    first.duration = 200.6
-    let playlist = Playlist(name: "Party \"bangers\" & more", songs: [first, track("/b.flac", bpm: nil, key: nil)])
+    let files = FileManager.default, folder = files.temporaryDirectory.appending(path: UUID().uuidString)
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: folder) }
+    func song(_ file: String, _ artist: String, _ title: String) throws -> Track {
+        let url = folder.appending(path: file)
+        try Data(file.utf8).write(to: url)
+        var song = track(url.path, bpm: nil, key: nil)
+        (song.artist, song.title, song.duration) = (artist, title, 200.6)
+        return song
+    }
+    let songs = [try song("b.mp3", "Röyksopp", "100% *Tricky*\nTricky?"), try song("a.flac", "坂本", "-[A/B]"), try song("c.MP3", "Same", "Same"), try song("d.MP3", "Same", "Same")]
+    func lines(_ data: Data) -> [String] { String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init) }
+    let list = lines(Playlist(name: "x", songs: songs).m3u)
+    #expect(list.count == 10 && list[0] == "#EXTM3U" && list[2] == "#EXTINF:201,Röyksopp - 100% *Tricky* Tricky?" && list[3] == songs[0].path && list[9] == songs[3].path)
 
-    let xml = try XMLDocument(data: playlist.data(as: .rekordbox, preferTags: true))
-    func attribute(_ path: String) throws -> String? { try xml.nodes(forXPath: "/DJ_PLAYLISTS/" + path).first?.stringValue }
-    #expect(try attribute("COLLECTION/@Entries") == "2" && attribute("COLLECTION/TRACK[1]/@Name") == "Rock & <Roll>Two")
-    #expect(try attribute("COLLECTION/TRACK[1]/@AverageBpm") == "122.50" && attribute("COLLECTION/TRACK[1]/@Tonality") == "F#m")
-    #expect(try attribute("COLLECTION/TRACK[2]/@AverageBpm") == nil && attribute("COLLECTION/TRACK[2]/@Kind") == "FLAC File")
-    let location = try #require(try attribute("COLLECTION/TRACK[1]/@Location"))
-    #expect(location.hasPrefix("file://localhost/Music/A%20%26%20B/100%25%20") && URL(string: location)?.path == first.path)
-    #expect(try attribute("PLAYLISTS/NODE[@Name='ROOT']/NODE/@Name") == playlist.name && attribute("PLAYLISTS/NODE/NODE/@Entries") == "2")
-    #expect(try xml.nodes(forXPath: "/DJ_PLAYLISTS/PLAYLISTS/NODE/NODE/TRACK/@Key").map(\.stringValue) == ["1", "2"])
-
-    let lines = String(decoding: playlist.data(as: .m3u8, preferTags: true), as: UTF8.self).split(separator: "\n").map(String.init)
-    #expect(lines.count == 5 && lines[0] == "#EXTM3U" && lines[1].hasPrefix("#EXTINF:201,Sóng - Rock") && lines[2] == first.path && lines[4] == "/b.flac")
-    // What is written can be read back as the same key.
-    #expect((0..<24).allSatisfy { MusicalKey(parsing: MusicalKey(rawValue: $0)!.shortName)?.rawValue == $0 })
+    // The package has every song in order, under names that any system takes, and a playlist that needs nothing else.
+    let package = folder.appending(path: "Out é.zip"), gone = track(folder.path + "/gone.mp3", bpm: nil, key: nil)
+    let playlist = Playlist(name: "-Été: [1]", songs: songs + [gone])
+    #expect(try playlist.writePackage(to: package) == [gone])
+    // Again, over the one that's there.
+    #expect(try playlist.writePackage(to: package) == [gone])
+    let out = folder.appending(path: "out"), unzip = Process()
+    (unzip.executableURL, unzip.arguments) = (URL(filePath: "/usr/bin/unzip"), ["-q", package.path, "-d", out.path])
+    try unzip.run()
+    unzip.waitUntilExit()
+    #expect(try files.contentsOfDirectory(atPath: out.path) == ["-Ete- [1]"])
+    let inside = out.appending(path: "-Ete- [1]"), names = lines(try Data(contentsOf: inside.appending(path: "-Ete- [1].m3u"))).filter { !$0.hasPrefix("#") }
+    #expect(names.count == 4 && names[0] == "01 Royksopp - 100% -Tricky--Tricky-.mp3" && names[2...] == ["03 Same - Same.MP3", "04 Same - Same.MP3"])
+    #expect(try names.map { try Data(contentsOf: inside.appending(path: $0)) } == songs.map { try Data(contentsOf: $0.url) })
+    #expect(try Set(files.contentsOfDirectory(atPath: inside.path)) == Set(names + ["-Ete- [1].m3u"]) && names.allSatisfy { $0.utf8.allSatisfy { $0 < 127 } })
+    #expect(try files.attributesOfItem(atPath: inside.appending(path: names[0]).path)[.type] as? FileAttributeType == .typeRegular)
+    #expect(throws: Playlist.NoFiles.self) { try Playlist(name: "x", songs: [gone]).writePackage(to: package) }
+    #expect(Playlist.fileName("...", orElse: "Vibe") == "Vibe")
 }
 
 @Test func vibeMix() {
