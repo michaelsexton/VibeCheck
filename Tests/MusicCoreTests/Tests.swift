@@ -371,6 +371,33 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // With nothing else to pick, the same ones come back rather than leaving a gap.
     let only = others(first.picks, first.picks)
     #expect(only.repeatsSkipped && only.gaps[0].steps != nil && !only.next.isEmpty)
+
+    // Swapping changes one song and nothing else, and the new one mixes with both of its neighbors.
+    func swap(_ mix: VibeMix, _ id: Track.ID, _ library: [Track], _ skipping: [Track] = []) -> (mix: VibeMix, ranOut: [Track.ID])? {
+        mix.swapping(id, library: library, skipping: skipping, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)
+    }
+    let path = first.gaps[0].steps!.map(\.track)
+    for (i, old) in path.enumerated() {
+        let swapped = swap(first, old.id, library)!, new = swapped.mix.gaps[0].steps!.map(\.track)
+        #expect(new.count == path.count && new[i].id != old.id && swapped.ranOut.isEmpty && !first.picks.contains(new[i]))
+        #expect(new.indices.allSatisfy { $0 == i || new[$0] == path[$0] } && swapped.mix.next.map(\.id) == first.next.map(\.id))
+        #expect(swapped.mix.songs == [slow] + new + [fast])
+        let all = [slow] + new + [fast]
+        #expect(zip(all, all.dropFirst()).allSatisfy { MixMatch.find(for: $0, in: [$1], preferTags: true, includeHalfAndDouble: false).count == 1 })
+        #expect(zip(swapped.mix.gaps[0].steps!, all).allSatisfy { $0.match.tempoChange == MixMatch.find(for: $1, in: [$0.track], preferTags: true, includeHalfAndDouble: false)[0].tempoChange })
+    }
+    let after = swap(first, first.next[3].id, library)!.mix
+    #expect(after.next.count == 10 && !first.picks.contains(after.next[3].track) && after.songs == first.songs && Set(after.next.map(\.track.artist)).count == 10)
+    // Songs already shown come back only when there are no others, and there may be none at all.
+    let few = [song("x", 105.4, "8A"), song("y", 105.5, "8A"), song("z", 105.6, "8A")]
+    var end2 = song("b", 111, "8A")
+    // It ends far from the others, so that they aren't suggested after it.
+    end2.ending = SongEdge(bpm: 60, key: nil)
+    let start1 = mix([song("a", 100, "8A"), end2], few), pick = start1.gaps[0].steps![0].track
+    let two = swap(start1, pick.id, few, [])!.mix.gaps[0].steps![0].track
+    #expect(two != pick && swap(start1, pick.id, few, [two])!.mix.gaps[0].steps![0].track != two)
+    #expect(swap(start1, pick.id, few, few)!.ranOut.count == 2)
+    #expect(swap(start1, pick.id, [pick]) == nil && swap(start1, "a", few) == nil)
 }
 
 @Test func songFilter() {

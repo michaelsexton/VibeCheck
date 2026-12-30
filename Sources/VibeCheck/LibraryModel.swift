@@ -597,6 +597,31 @@ final class LibraryModel {
         return mix
     }
 
+    /// The mix with another song in place of one of its picks. Nil if no other fits there.
+    func swap(_ id: Track.ID, in vibe: CustomVibe, halfAndDouble: Bool) async -> VibeMix? {
+        let source = mixSource(for: vibe, halfAndDouble: halfAndDouble)
+        guard let known = mixes[vibe.id], known.from == source, known.mix.picks.contains(where: { $0.id == id }) else {
+            return await mix(for: vibe, halfAndDouble: halfAndDouble)
+        }
+        let old = known.mix, skipping = (skipped[vibe.id] ?? []).compactMap { self.tracks[$0] }
+        let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
+        let swapped = await Task.detached(priority: .userInitiated) {
+            old.swapping(id, library: tracks.values, skipping: skipping, vibes: vibes,
+                         songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } },
+                         preferTags: preferTags, includeHalfAndDouble: halfAndDouble)
+        }.value
+        // The examples may have been changed meanwhile.
+        if let now = customVibes.first(where: { $0.id == vibe.id }), mixSource(for: now, halfAndDouble: halfAndDouble) != source {
+            return await mix(for: now, halfAndDouble: halfAndDouble)
+        }
+        guard let swapped else { return nil }
+        // Once everything that fits here has been shown, it starts over.
+        skipped[vibe.id, default: []].subtract(swapped.ranOut)
+        skipped[vibe.id, default: []].insert(id)
+        mixes[vibe.id] = (source, swapped.mix)
+        return swapped.mix
+    }
+
     func setMix(_ isMix: Bool, for id: CustomVibe.ID) { changeVibe(id) { $0.isMix = isMix } }
 
     /// Asks where to save a playlist of a vibe's songs: its VibeMix if that's on, or else its examples, then those like them.

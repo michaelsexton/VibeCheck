@@ -11,6 +11,8 @@ struct VibeDetail: View {
     @State private var matches: [Track] = []
     @State private var mix: VibeMix?
     @State private var isPicking = false
+    /// Picks that nothing else could take the place of.
+    @State private var unswappable: Set<Track.ID> = []
     @AppStorage("mixHalfAndDouble") private var halfAndDouble = false
 
     var body: some View {
@@ -89,7 +91,7 @@ struct VibeDetail: View {
         .task(id: isMix ? library.mixVersion(for: vibe, halfAndDouble: halfAndDouble) : nil) {
             guard isMix else { return }
             let made = await library.mix(for: vibe, halfAndDouble: halfAndDouble)
-            if !Task.isCancelled { mix = made }
+            if !Task.isCancelled { (mix, unswappable) = (made, []) }
         }
         .navigationTitle(vibe.name)
         .navigationSubtitle("Vibe")
@@ -99,6 +101,21 @@ struct VibeDetail: View {
         isPicking = true
         Task {
             mix = await library.mix(for: vibe, halfAndDouble: halfAndDouble, change)
+            unswappable = []
+            isPicking = false
+        }
+    }
+
+    private func swap(_ id: Track.ID) {
+        isPicking = true
+        Task {
+            if let swapped = await library.swap(id, in: vibe, halfAndDouble: halfAndDouble) {
+                mix = swapped
+                // Other songs may fit now that their neighbor has changed.
+                unswappable = []
+            } else {
+                unswappable.insert(id)
+            }
             isPicking = false
         }
     }
@@ -165,6 +182,10 @@ struct VibeDetail: View {
             SongRow(track: step.track, preferTags: library.preferTags, playing: player.track?.id == step.id && player.isPlaying,
                     note: step.match.relation.label, starts: edges(step), vibe: library.vibes.comparison(of: step.id, with: before.id),
                     genre: step.genre, tempo: step.match.tempoLabel, play: { player.toggle(step.track, in: songs) })
+            Button { swap(step.id) } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.title3) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).disabled(isPicking || unswappable.contains(step.id))
+                .help(unswappable.contains(step.id) ? "No other song in your library fits here" : "Swap this song for the next best one that fits here")
+                .accessibilityLabel("Swap for another song: \(step.track.title)")
             Button { library.add([step.id], to: vibe.id) } label: { Image(systemName: "plus.circle").font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Add as an example").accessibilityLabel("Add as an example: \(step.track.title)")
         }
