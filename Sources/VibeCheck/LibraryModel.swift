@@ -526,7 +526,52 @@ final class LibraryModel {
         return ids.compactMap { tracks[$0] }
     }
 
-    /// Asks where to save a playlist of a vibe's songs: its examples, then those like them.
+    /// The mixes made so far, kept so that one doesn't change while it's being looked at, played or exported.
+    @ObservationIgnored private var mixes: [CustomVibe.ID: (from: MixSource, mix: VibeMix)] = [:]
+    /// What a mix depends on, apart from the songs that could fill its gaps.
+    private struct MixSource: Equatable {
+        let own: [Track.ID]
+        let bpms: [Double?], keys: [MusicalKey?]
+        let heard: [Bool]
+        let halfAndDouble: Bool
+    }
+
+    private func mixSource(for vibe: CustomVibe, halfAndDouble: Bool) -> MixSource {
+        let own = vibe.examples.compactMap { tracks[$0] }
+        return MixSource(own: own.map(\.id), bpms: own.map { $0.bpm(preferTags: preferTags)?.value }, keys: own.map { $0.key(preferTags: preferTags)?.value },
+                         heard: own.map { vibes.contains($0.id) }, halfAndDouble: halfAndDouble)
+    }
+
+    /// Whether a new mix is needed, for pages to watch.
+    func mixVersion(for vibe: CustomVibe, halfAndDouble: Bool) -> Int {
+        let source = mixSource(for: vibe, halfAndDouble: halfAndDouble)
+        var hasher = Hasher()
+        hasher.combine(source.own)
+        hasher.combine(source.bpms)
+        hasher.combine(source.keys)
+        hasher.combine(source.heard)
+        hasher.combine(halfAndDouble)
+        return hasher.finalize()
+    }
+
+    /// The vibe's examples in the best order, with songs in between. `refresh` looks again at songs analyzed since.
+    func mix(for vibe: CustomVibe, halfAndDouble: Bool, refresh: Bool = false) async -> VibeMix {
+        let source = mixSource(for: vibe, halfAndDouble: halfAndDouble)
+        if !refresh, let known = mixes[vibe.id], known.from == source { return known.mix }
+        let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
+        let work = Task.detached(priority: .userInitiated) {
+            VibeMix(own: source.own.compactMap { tracks[$0] }, library: tracks.values, vibes: vibes,
+                    songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } },
+                    preferTags: preferTags, includeHalfAndDouble: halfAndDouble)
+        }
+        let mix = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        if !Task.isCancelled { mixes[vibe.id] = (source, mix) }
+        return mix
+    }
+
+    func setMix(_ isMix: Bool, for id: CustomVibe.ID) { changeVibe(id) { $0.isMix = isMix } }
+
+    /// Asks where to save a playlist of a vibe's songs: its VibeMix if that's on, or else its examples, then those like them.
     func export(_ vibe: CustomVibe, as format: Playlist.Format) {
         let panel = NSSavePanel()
         panel.title = "Export to Playlist"
@@ -541,7 +586,13 @@ final class LibraryModel {
         }
         Task {
             guard await panel.begin() == .OK, let url = panel.url else { return }
-            let songs = await vibe.examples.compactMap { tracks[$0] } + matches(for: vibe)
+            var songs: [Track]
+            if vibe.isMix == true {
+                let mix = await mix(for: vibe, halfAndDouble: UserDefaults.standard.bool(forKey: "mixHalfAndDouble"))
+                songs = mix.songs + mix.unplaced
+            } else {
+                songs = await vibe.examples.compactMap { tracks[$0] } + matches(for: vibe)
+            }
             do { try Playlist(name: vibe.name, songs: songs).data(as: format, preferTags: preferTags).write(to: url, options: .atomic) }
             catch { errorMessage = error.localizedDescription }
         }

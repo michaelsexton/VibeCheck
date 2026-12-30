@@ -161,7 +161,7 @@ struct SongDetail: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
                         SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
-                                note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: tempoLabel(match),
+                                note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: match.tempoLabel,
                                 open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
                     }
                 }
@@ -242,13 +242,17 @@ struct SongDetail: View {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    private func tempoLabel(_ match: MixMatch) -> String {
-        let change = match.tempoChange.formatted(.percent.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))
-        return match.isHalfOrDouble ? "\(change), half/double" : change
+}
+
+extension MixMatch {
+    /// Such as "+2.5%".
+    var tempoLabel: String {
+        let change = tempoChange.formatted(.percent.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))
+        return isHalfOrDouble ? "\(change), half/double" : change
     }
 }
 
-private struct SongRow: View {
+struct SongRow: View {
     let track: Track
     let preferTags: Bool
     let playing: Bool
@@ -277,7 +281,7 @@ private struct SongRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(note)
-                        if let starts { Text(starts).help("Matched by how it starts, which isn’t the BPM or key it has most of the time") }
+                        if let starts { Text(starts).help("\(starts). Songs are matched by how they start and end, which can differ from the BPM or key they have most of the time.") }
                         if let vibe { Text(vibe).help(vibe) }
                         if let genre {
                             let names = genre.genres.joined(separator: ", ")

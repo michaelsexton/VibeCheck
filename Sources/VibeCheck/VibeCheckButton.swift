@@ -8,12 +8,14 @@ struct VibeCheckButton: View {
     @Environment(LibraryModel.self) private var library
     let subject: Subject
     let songs: [Track.ID]
+    /// Instead of the usual wording.
+    var title: String?
 
     var body: some View {
         let left = songs.count { library.vibeChecks.contains($0) }
         HStack(spacing: 8) {
             Button { library.vibeCheck(songs) } label: {
-                Label("Vibe Check this \(subject.rawValue)", systemImage: "waveform.badge.magnifyingglass")
+                Label(title ?? "Vibe Check this \(subject.rawValue)", systemImage: "waveform.badge.magnifyingglass")
             }
             .disabled(left > 0 || songs.isEmpty)
             .help("Finds the BPM, key, instruments\(library.canHearVibes ? " and vibe" : "") now instead of waiting for your Mac to be idle, even if that’s been done before")

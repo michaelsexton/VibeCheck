@@ -30,6 +30,8 @@ public struct CustomVibe: Identifiable, Codable, Hashable, Sendable {
     public var name: String
     /// Kept even while a song is missing, in case its folder comes back.
     public var examples: [Track.ID]
+    /// Whether to show the examples as a mix, with songs in between that lead from one to the next. Nil is no.
+    public var isMix: Bool?
 
     public init(id: UUID = UUID(), name: String, examples: [Track.ID] = []) {
         self.id = id
@@ -196,6 +198,16 @@ public struct VibeIndex: Sendable {
             if abs(b - a) >= Self.noticeable { words.append(scale.comparative(high: b > a)) }
         }
         return words
+    }
+
+    /// How alike songs are to this one, from -1 for opposites to 1. Nil if it hasn't been heard.
+    func likeness(to id: Track.ID) -> ((Track.ID) -> Float?)? {
+        guard let row = rows[id], distances[row] > 0 else { return nil }
+        let direction = vDSP.divide(vDSP.subtract(vectors.vector(row), average), distances[row])
+        let offset = vDSP.dot(average, direction), along = vectors.along(direction)
+        return { [rows, distances] other in
+            rows[other].flatMap { distances[$0] > 0 ? (along[$0] - offset) / distances[$0] : nil }
+        }
     }
 
     public func nearest(to id: Track.ID, limit: Int) -> [Track.ID] { matching([id], limit: limit) }

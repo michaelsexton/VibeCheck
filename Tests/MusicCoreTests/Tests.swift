@@ -313,6 +313,47 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect((0..<24).allSatisfy { MusicalKey(parsing: MusicalKey(rawValue: $0)!.shortName)?.rawValue == $0 })
 }
 
+@Test func vibeMix() {
+    func song(_ name: String, _ bpm: Double?, _ key: String?, _ artist: String? = nil, genre: String? = nil) -> Track {
+        var song = track(name, bpm: bpm, key: key)
+        (song.artist, song.duration, song.genre) = (artist ?? name, 200, genre)
+        return song
+    }
+    func mix(_ own: [Track], _ library: [Track], half: Bool = false) -> VibeMix {
+        VibeMix(own: own, library: library, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: half)
+    }
+    // A song at every tempo in every key, so there is a way between any two.
+    var library: [Track] = []
+    for bpm in stride(from: 80.0, through: 130, by: 2) {
+        for key in 0..<24 { library.append(song("\(Int(bpm)) \(key)", bpm, MusicalKey(rawValue: key)!.camelot)) }
+    }
+    // 90 BPM in B major to 110 in A minor: five steps around the wheel, and from major to minor.
+    let slow = song("slow", 90, "B"), fast = song("fast", 110, "Am"), unknown = song("unknown", nil, nil)
+    let found = mix([fast, unknown, slow], library + [slow, fast])
+    #expect(found.songs.first == slow && found.songs.last == fast && found.unplaced == [unknown] && found.gaps == 0)
+    #expect(found.steps.count == 7 && found.steps.map(\.isOwn) == [true, false, false, false, false, false, true])
+    #expect(found.steps.dropFirst().allSatisfy { abs($0.match!.tempoChange) <= 0.0600001 } && Set(found.songs.map(\.id)).count == 7)
+    // The tempo climbs steadily rather than in one jump.
+    #expect(zip(found.songs, found.songs.dropFirst()).allSatisfy { $1.detectedBPM! >= $0.detectedBPM! })
+
+    // Songs that already mix need nothing in between, and a gap nothing can fill is left open.
+    #expect(mix([song("a", 100, "8A"), song("b", 102, "9A")], library).steps.count == 2)
+    let open = mix([slow, fast], [song("only", 95, "1B")])
+    #expect(open.steps.count == 2 && open.gaps == 1)
+    #expect(mix([song("a", 70, "8A"), song("b", 140, "8A")], library, half: true).steps.count == 2)
+    #expect(mix([], library).steps.isEmpty && mix([slow], library).steps.count == 1)
+
+    // Of two that fit equally well, the one in a closer genre is picked, and clips are never used.
+    let start = song("start", 100, "8A", genre: "House"), end = song("end", 111, "8A", genre: "House")
+    var clip = song("clip", 105.4, "8A", genre: "House")
+    clip.duration = 20
+    let picked = mix([start, end], [clip, song("metal", 105.4, "8A", genre: "Metal"), song("deep", 105.4, "8A", genre: "Deep House")])
+    #expect(picked.songs.map(\.id) == ["start", "deep", "end"])
+    // The same song isn't used twice, even from another album.
+    let again = mix([song("a", 100, "8A"), song("b", 111, "8A"), song("c", 122, "8A")], [song("x", 105.4, "8A", "X"), song("y", 116.3, "8A", "Y")])
+    #expect(again.songs.map(\.id) == ["a", "x", "b", "y", "c"])
+}
+
 @Test func genreGroups() async {
     func song(_ path: String, _ artist: String, _ genre: String?) -> (Track.ID, Track) {
         var song = track(path, bpm: nil, key: nil)
