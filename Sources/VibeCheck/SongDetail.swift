@@ -17,9 +17,11 @@ struct SongDetail: View {
     @State private var found = LibraryModel.Companions()
     @State private var songs: SongReport?
     @State private var artists: SimilarityReport?
-    @State private var showAllMatches = false
+    @State private var matchesShown = Self.fewMatches
     @State private var attempt = 0
     @State private var error: String?
+
+    private static let fewMatches = 12
 
     var body: some View {
         if let track = library.track(id) {
@@ -161,16 +163,24 @@ struct SongDetail: View {
                 if matches.isEmpty {
                     Text(found.matches.isEmpty ? "Nothing in your library is in this range." : "None of the \(found.matches.count) songs in this range are known to be in a related genre.").foregroundStyle(.secondary)
                 }
-                // Hundreds of songs can match, so only the rows on screen are made.
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
+                // Hundreds of songs can match, so they are added a few at a time. Not a lazy stack: the app has frozen
+                // in the layout of one here, seemingly never settling on which rows were on screen.
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(matches.prefix(matchesShown)) { match in
                         SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
                                 note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: match.tempoLabel,
                                 open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
                     }
                 }
-                if matches.count > 12 {
-                    Button(showAllMatches ? "Show Fewer" : "Show All \(matches.count)") { showAllMatches.toggle() }.buttonStyle(TintedLink())
+                if matches.count > Self.fewMatches {
+                    HStack(spacing: 16) {
+                        if matches.count > matchesShown {
+                            Button("Show \(min(50, matches.count - matchesShown)) More") { matchesShown += 50 }
+                            Text("\(matchesShown) of \(matches.count)").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        if matchesShown > Self.fewMatches { Button("Show Fewer") { matchesShown = Self.fewMatches } }
+                    }
+                    .buttonStyle(TintedLink())
                 }
             } else {
                 Text(track.needsAnalysis ? "Waiting for this song’s BPM and key to be found, which happens while your Mac is plugged in and idle, or now if you vibe check it." : "This song has no known BPM or key.")
