@@ -22,8 +22,11 @@ enum AudioDecoder {
     }
 
     /// Decodes `count` mono excerpts spread through the file, or the whole file if it's shorter than one.
-    static func decodeExcerpts(url: URL, sampleRate: Double, count: Int, seconds: Double) async throws -> [[Float]] {
-        func start(_ i: Int, of duration: Double) -> Double { (duration - seconds) * (0.08 + 0.84 * Double(i) / Double(max(1, count - 1))) }
+    /// `margin` is how much of it to leave out at either end, from 0 to 0.5.
+    static func decodeExcerpts(url: URL, sampleRate: Double, count: Int, seconds: Double, margin: Double = 0.08) async throws -> [[Float]] {
+        func start(_ i: Int, of duration: Double) -> Double {
+            (duration - seconds) * (margin + (1 - 2 * margin) * Double(i) / Double(max(1, count - 1)))
+        }
         if let reader = ExcerptReader(url: url, sampleRate: sampleRate), reader.duration > seconds {
             var excerpts: [[Float]] = []
             for i in 0..<count {

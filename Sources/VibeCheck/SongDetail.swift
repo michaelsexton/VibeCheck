@@ -93,6 +93,10 @@ struct SongDetail: View {
                 Button(track.artist) { showArtist(ArtistName.normalize(track.primaryArtist)) }.buttonStyle(TintedLink()).font(.title3)
                 let about = [track.album, track.year.map(String.init), track.genre, time(track.duration)].compactMap { $0 }
                 Text(about.joined(separator: ", ")).foregroundStyle(.secondary)
+                if !track.suggestedGenres.isEmpty {
+                    Text("Sounds like \(track.suggestedGenres.joined(separator: ", "))").foregroundStyle(.secondary).textSelection(.enabled)
+                        .help("A guess from the sound, because the song \(track.genre == nil ? "has no genre tag" : "is only tagged “\(track.genre!)”"). The file isn’t changed.")
+                }
                 OwnershipTag(isOwned: true).padding(.top, 4)
             }
             Spacer()
@@ -112,7 +116,7 @@ struct SongDetail: View {
                 VibeCheckButton(subject: .song, songs: [track.id])
                 AddToVibeMenu(songs: [track.id], library: library).fixedSize()
             }
-            if let summary = library.vibes.summary(of: id, genre: track.genre) {
+            if let summary = library.vibes.summary(of: id, genre: track.bestGenre) {
                 Text(summary).foregroundStyle(.secondary).textSelection(.enabled).help("Compared with the rest of your library")
             } else if library.vibes.contains(id) {
                 Text("This compares songs with each other, so it needs at least \(VibeIndex.minimumSongs) that have been heard.").foregroundStyle(.secondary)
@@ -296,7 +300,7 @@ struct SongRow: View {
                 if let genre {
                     let names = genre.genres.joined(separator: ", ")
                     Text("\(genre.closeness.label): \(names)")
-                        .help(genre.isFromArtist ? "\(names), going by the artist’s other songs because this one has no genre tag" : names)
+                        .help(names + (genre.source.explanation.map { ", \($0)" } ?? ""))
                 }
             }
             .font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 175, alignment: .leading)

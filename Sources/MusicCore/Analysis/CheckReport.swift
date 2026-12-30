@@ -26,7 +26,7 @@ public struct CheckReport: Sendable {
 
     public var message: String {
         if let failure = failures.first, failures.count == 1 {
-            let missing = Self.names(failure.missing), isAll = failure.missing.count == SongChecker.Job.allCases.count
+            let missing = Self.names(failure.missing), isAll = failure.missing.isSuperset(of: SongChecker.jobs(for: failure.song))
             let place = [failure.song.artist, failure.song.album ?? ""].filter { !$0.isEmpty }.joined(separator: " – ")
             return "\(failure.reason), so its \(missing) couldn’t be found.\(isAll ? "" : " Everything else was checked.")"
                 + (place.isEmpty ? "" : "\n\n\(place)")
@@ -50,6 +50,7 @@ public struct CheckReport: Sendable {
             case .analysis: ["BPM", "key"]
             case .instruments: ["instruments"]
             case .vibe: ["vibe"]
+            case .genre: ["genre"]
             }
         }.formatted(.list(type: or ? .or : .and).locale(Locale(identifier: "en_US")))
     }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// How far apart two songs' genres are, closest first.
 public enum GenreCloseness: Int, Comparable, Sendable {
@@ -185,6 +186,28 @@ public enum GenreMap {
         return exact.isEmpty ? found : exact
     }
 
+    /// The genre with exactly this name or spelling.
+    static func genre(named name: String) -> String? { parsed.names[words(name).joined()] }
+
+    /// Whether a tag is missing or says too little about how a song sounds.
+    static func isVague(_ tag: String?) -> Bool {
+        guard let tag else { return true }
+        // Asked about every song again and again, but there are far fewer different tags.
+        if let known = vague.withLock({ $0[tag] }) { return known }
+        let result = saysTooLittle(tag)
+        vague.withLock { $0[tag] = result }
+        return result
+    }
+
+    private static let vague = OSAllocatedUnfairLock(initialState: [String: Bool]())
+
+    private static func saysTooLittle(_ tag: String) -> Bool {
+        let tag = tag.trimmingCharacters(in: .whitespaces)
+        guard tag.contains(where: \.isLetter), !GenreName.meaningless.contains(tag.lowercased()) else { return true }
+        let named = genres(in: tag)
+        return !named.isEmpty && Set(named).isSubset(of: ["electronic", "dance", "alternative"])
+    }
+
     /// Genres next to this one, and for a broad one those that belong to it, by name.
     public static func neighbours(of genre: String) -> [String] {
         guard let entry = parsed.genres[genre] else { return [] }
@@ -192,7 +215,7 @@ public enum GenreMap {
         return entry.neighbours.union(members).sorted()
     }
 
-    private static func isBroad(_ genre: String) -> Bool { parsed.genres[genre]?.parents.contains(broad) == true }
+    static func isBroad(_ genre: String) -> Bool { parsed.genres[genre]?.parents.contains(broad) == true }
 
     /// Nil if either list is empty. Songs with several genres are as close as those are on average,
     /// so that a long list of genres isn't close to everything.
@@ -215,43 +238,70 @@ public enum GenreMap {
     }
 }
 
+/// Where a song's genre comes from. The last two are for songs without a useful tag.
+public enum GenreSource: Sendable {
+    case tag
+    /// How the song sounds.
+    case sound
+    /// What the artist's other songs are most often tagged.
+    case artist
+
+    /// Why the song's own tag isn't used, to go after the genres.
+    public var explanation: String? {
+        switch self {
+        case .tag: nil
+        case .sound: "going by how it sounds because its genre tag is missing or vague"
+        case .artist: "going by the artist’s other songs because this one has no genre tag"
+        }
+    }
+}
+
 /// How a song's genre compares with another's.
 public struct GenreMatch: Sendable, Equatable {
     public let closeness: GenreCloseness
     public let genres: [String]
-    /// The song has no useful genre tag, so this is what the artist's other songs are tagged.
-    public let isFromArtist: Bool
+    public let source: GenreSource
 
-    public init(closeness: GenreCloseness, genres: [String], isFromArtist: Bool) {
+    public init(closeness: GenreCloseness, genres: [String], source: GenreSource) {
         self.closeness = closeness
         self.genres = genres
-        self.isFromArtist = isFromArtist
+        self.source = source
     }
 }
 
-/// Looks up songs' genres, falling back on what the artist's other songs are most often tagged.
+/// Looks up songs' genres. Without a useful tag, that's what a song sounds like, or else what the artist's other
+/// songs are most often tagged.
 public struct GenreFinder {
     private let songsByArtist: (Track) -> [Track]
     private var known: [String: [String]] = [:]
 
     public init(songsByArtist: @escaping (Track) -> [Track]) { self.songsByArtist = songsByArtist }
 
-    public mutating func genres(of track: Track) -> (names: [String], isFromArtist: Bool) {
+    public mutating func genres(of track: Track) -> (names: [String], source: GenreSource) {
+        if let heard = Self.heard(track) { return (heard, .sound) }
         let own = GenreMap.genres(in: track.genre)
-        if !own.isEmpty { return (own, false) }
+        if !own.isEmpty { return (own, .tag) }
         let artist = ArtistName.normalize(track.primaryArtist)
-        if let names = known[artist] { return (names, true) }
+        if let names = known[artist] { return (names, .artist) }
         var counts: [[String]: Int] = [:]
         for song in songsByArtist(track) { counts[GenreMap.genres(in: song.genre), default: 0] += 1 }
         counts[[]] = nil
         let names = counts.max { ($0.value, $1.key.joined()) < ($1.value, $0.key.joined()) }?.key ?? []
         known[artist] = names
-        return (names, true)
+        return (names, .artist)
     }
 
-    /// What to list a song under: its genres, or its tag as it is if that names none on the map.
+    private static func heard(_ track: Track) -> [String]? {
+        guard let styles = track.styles, track.hasVagueGenre else { return nil }
+        let genres = GenreGuess.genres(styles)
+        return genres.isEmpty ? nil : genres
+    }
+
+    /// What to list a song under: its genres, or its tag as it is if that names none on the map. A song with a vague
+    /// tag is listed under that and what it sounds like.
     mutating func headings(of track: Track) -> [String] {
         let own = GenreMap.genres(in: track.genre)
+        if let heard = Self.heard(track) { return own + heard.filter { !own.contains($0) } }
         if !own.isEmpty { return own }
         let tag = track.genre?.trimmingCharacters(in: .whitespaces) ?? ""
         if tag.contains(where: \.isLetter), !GenreName.meaningless.contains(tag.lowercased()) { return [tag.lowercased()] }
@@ -261,6 +311,6 @@ public struct GenreFinder {
     /// Nil unless both songs' genres are known.
     public mutating func compare(_ other: Track, with track: Track) -> GenreMatch? {
         let mine = genres(of: track), theirs = genres(of: other)
-        return GenreMap.closeness(mine.names, theirs.names).map { GenreMatch(closeness: $0, genres: theirs.names, isFromArtist: theirs.isFromArtist) }
+        return GenreMap.closeness(mine.names, theirs.names).map { GenreMatch(closeness: $0, genres: theirs.names, source: theirs.source) }
     }
 }

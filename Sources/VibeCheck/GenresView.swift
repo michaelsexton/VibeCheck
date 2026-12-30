@@ -49,7 +49,7 @@ private struct GenreDetail: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(genre.name).font(.largeTitle.bold()).lineLimit(1).textSelection(.enabled)
                 Text(genre.songs.count == 1 ? "1 song" : "\(genre.songs.count.formatted()) songs").foregroundStyle(.secondary)
-                    .help("Songs without a genre tag are listed under the genre of the artist’s other songs")
+                    .help("Songs without a useful genre tag are listed under what they sound like, or else the genre of the artist’s other songs")
                 if !near.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {

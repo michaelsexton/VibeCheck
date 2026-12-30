@@ -45,11 +45,11 @@ Camelot wheel, so keys that mix well have similar colors.
 
 ## Idle work
 
-BPM, key, instruments and vibe are worked out only while the app is open, the Mac is plugged in and nobody has used
+BPM, key, instruments, vibe and suggested genres are worked out only while the app is open, the Mac is plugged in and nobody has used
 it for five minutes (or its display is asleep). Work stops within a couple of seconds when someone
 returns. Examples in My Vibes come first, then songs you've played, then songs done before whose files
 have changed. Next are songs by artists you've played, then the rest in a fixed shuffle; Settings can leave out the
-vibes of those last two groups. Each song gets everything it still needs in one go (`SongChecker`). From scratch that is about
+vibes and genres of those last two groups. Each song gets everything it still needs in one go (`SongChecker`). From scratch that is about
 3.5 songs a second on an M4. While songs are waiting and the Mac is plugged in, the app keeps it from going to
 sleep by itself, though not its display.
 
@@ -103,9 +103,9 @@ library apart on a scale, naming the three biggest differences, or "Same vibe" i
 
 Genres are compared with a hand-drawn map of which ones border on each other (`GenreMap`): chillwave is close to dream pop
 and synthpop, related to shoegaze, and far from death metal. It copes with different spellings and with several genres in one tag. A
-song without a useful genre tag gets the one the artist's other songs most often have. "Related genres only" hides the rest.
+song without a useful genre tag gets what it sounds like (see Genres), or else the one the artist's other songs most often have. "Related genres only" hides the rest.
 
-"Vibe Check this Song" (or Album, or Artist) on a page finds the BPM, key, instruments and vibe right away, again if that has
+"Vibe Check this Song" (or Album, or Artist) on a page finds the BPM, key, instruments, vibe and, if the tag says too little, genre right away, again if that has
 been done before, without waiting for the Mac to be idle or plugged in. If a song can't be fully checked, a message says which one, what
 is missing and why: for instance that it's silent, that its file is damaged or that its drive isn't connected.
 
@@ -129,7 +129,7 @@ key, but can't be imported that way: choose it in Preferences > Advanced > Datab
 with Preferences > View > Layout > rekordbox xml. Both point to the files
 where they are now.
 
-CLAP was no better than guessing "House" at naming genres, so it isn't used for that. It is LAION's
+CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAION's
 `larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.
 
 ## Albums
@@ -148,8 +148,19 @@ says how many of those there are.
 ## Genres
 
 Songs are grouped by the genres in their tags, however those are spelled, using the same map as "Mixes well". A song with several
-genres is under each of them, and one without a useful tag is under those of the artist's other songs. Tags that aren't on the map
+genres is under each of them, and one without a useful tag is under what it sounds like, or else those of the artist's other songs. Tags that aren't on the map
 are listed as they are. Each genre shows the ones close to it.
+
+Songs with no genre tag, or a vague one such as "Electronic", "Alternative" or "Other", are listened to for up to two suggestions: "Sounds like
+Deep House, House" on the song page and a gray "Deep House ?" in the Songs table. They count for searching, filtering,
+Mixes well and VibeMix, but are never written to the file or exported, and a proper tag always replaces them.
+
+They come from MAEST, a model trained on 519 Discogs styles, which averages three half-minute excerpts per song on the GPU. On 553
+songs from 26 genres, its first guess matched the tag 57% of the time against 43% for a classifier trained on CLAP and this library's
+tags. Songs it isn't sure about get no suggestion. `GenreGuess` places its styles on the genre map.
+
+The model (170 MB) is not in version control; `scripts/convert-maest.py` explains how to make it. The Music Technology Group in Barcelona
+licenses its models for non-commercial use only (CC BY-NC-SA 4.0), so leave it out of any copy you sell.
 
 ## Large libraries
 
@@ -162,7 +173,7 @@ every row on each change.
 
 - `Sources/MusicCore`: analysis, scanning, storage and service clients
 - `Sources/VibeCheck`: the SwiftUI app
-- `Models`: the converted CLAP model and the directions of the vibe scales
+- `Models`: the converted CLAP and MAEST models, the directions of the vibe scales and the names of MAEST's styles
 - `Sources/music-analyze`: command-line tool for single files, similarity lookups and benchmarks
 
 ## Detection accuracy

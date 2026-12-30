@@ -37,6 +37,11 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     /// The finder version that last processed this file, 0 if the file has changed since, or nil if still pending.
     public var instrumentsVersion: Int?
 
+    /// What the song sounds like, best first. Only looked for if its genre tag is missing or vague.
+    public var styles: [StyleGuess]?
+    /// The listener version that last guessed this file's genre, 0 if the file has changed since, or nil if none has.
+    public var genreVersion: Int?
+
     /// Plays in this app. Nil means never.
     public var playCount: Int?
     public var lastPlayed: Date?
@@ -85,6 +90,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
         vibeVersion = old.vibeVersion.map { _ in 0 }
         instruments = old.instruments
         instrumentsVersion = old.instrumentsVersion.map { _ in 0 }
+        styles = old.styles
+        genreVersion = old.genreVersion.map { _ in 0 }
     }
 
     /// The artist this track is filed under: album artist where useful, without featured guests.

@@ -48,6 +48,8 @@ final class LibraryModel {
     @ObservationIgnored private lazy var groupRefresher = Refresher { [weak self] in await self?.updateGroups() }
     @ObservationIgnored private lazy var vibeRefresher = Refresher { [weak self] in await self?.updateVibes() }
     @ObservationIgnored private let modelFolder: URL?
+    /// Where the model that guesses genres is, if this copy of the app has it.
+    @ObservationIgnored private let genreFolder: URL?
     @ObservationIgnored private let scales: VibeIndex.Directions
     /// Changes whenever songs or their values do, so open pages know to recompute.
     private(set) var revision = 0
@@ -64,6 +66,7 @@ final class LibraryModel {
         let folder = environment["VIBECHECK_MODELS"].map { URL(fileURLWithPath: $0) }
             ?? Bundle.main.resourceURL?.appending(path: "Models")
         modelFolder = folder.flatMap { FileManager.default.fileExists(atPath: $0.appending(path: "CLAP.mlmodelc").path) ? $0 : nil }
+        genreFolder = folder.flatMap { GenreListener.exists(in: $0) ? $0 : nil }
         scales = modelFolder.flatMap { try? VibeIndex.directions(in: $0) } ?? [:]
         do {
             if ownFolder == nil { try LibraryStore.copy(from: EarlierName.database, to: database) }
@@ -236,17 +239,18 @@ final class LibraryModel {
         try await store.save(finished, vectors: vibes)
     }
 
-    /// Whether to go on to the vibes of songs the user hasn't played, once the ones they have are done.
+    /// Whether to go on to the vibes and genres of songs the user hasn't played, once the ones they have are done.
     var hearsUnplayed = UserDefaults.standard.object(forKey: "hearsUnplayed") as? Bool ?? true {
         didSet { UserDefaults.standard.set(hearsUnplayed, forKey: "hearsUnplayed") }
     }
     var canHearVibes: Bool { modelFolder != nil }
+    var canSuggestGenres: Bool { genreFolder != nil }
     @ObservationIgnored private var idleWork: Task<Void, Never>?
     /// What there was to choose from when everything that could be done had been.
     @ObservationIgnored private var allDone: Choice?
-    private struct Choice: Equatable { var version: Int, examples: Set<Track.ID>, vibesOfUnplayed: Bool }
+    private struct Choice: Equatable { var version: Int, examples: Set<Track.ID>, hearsUnplayed: Bool }
     private var choice: Choice {
-        Choice(version: tracksVersion, examples: Set(customVibes.flatMap(\.examples)), vibesOfUnplayed: hearsUnplayed)
+        Choice(version: tracksVersion, examples: Set(customVibes.flatMap(\.examples)), hearsUnplayed: hearsUnplayed)
     }
 
     /// Analyzes and hears songs only while nobody is using the Mac, and stops within seconds when someone is.
@@ -277,9 +281,9 @@ final class LibraryModel {
     }
 
     private func work(through store: LibraryStore) async {
-        let tracks = tracks, choice = choice, canHearVibes = canHearVibes
+        let tracks = tracks, choice = choice, canHearVibes = canHearVibes, canSuggestGenres = canSuggestGenres
         let items = await Task.detached(priority: .utility) {
-            IdleQueue.items(tracks.values, examples: choice.examples, hearsVibes: canHearVibes, vibesOfUnplayed: choice.vibesOfUnplayed)
+            IdleQueue.items(tracks.values, examples: choice.examples, hearsVibes: canHearVibes, hearsGenres: canSuggestGenres, hearsUnplayed: choice.hearsUnplayed)
         }.value
         guard !Task.isCancelled else { return }
         guard !items.isEmpty else { return allDone = choice }
@@ -301,11 +305,15 @@ final class LibraryModel {
     }
 
     private func checker() async -> (SongChecker, problem: (any Error)?) {
-        guard let modelFolder else { return (SongChecker(listener: nil), nil) }
-        do {
-            let listener = try await Task.detached(priority: .utility) { try VibeListener(folder: modelFolder) }.value
-            return (SongChecker(listener: listener), nil)
-        } catch { return (SongChecker(listener: nil), error) }
+        let modelFolder = modelFolder, genreFolder = genreFolder
+        return await Task.detached(priority: .utility) {
+            let vibes = Result { try modelFolder.map { try VibeListener(folder: $0) } }
+            let genres = Result { try genreFolder.map { try GenreListener(folder: $0) } }
+            var problem: (any Error)?
+            if case .failure(let error) = genres { problem = error }
+            if case .failure(let error) = vibes { problem = error }
+            return (SongChecker(listener: (try? vibes.get()) ?? nil, genreListener: (try? genres.get()) ?? nil), problem)
+        }.value
     }
 
     /// How many songs to check at once. Each keeps more than one core busy, so more only take up memory; this
@@ -322,10 +330,10 @@ final class LibraryModel {
     /// Whether everything about a song that can be worked out has been.
     func isChecked(_ id: Track.ID) -> Bool {
         guard let track = tracks[id] else { return false }
-        return !track.needsAnalysis && !track.needsInstruments && (!track.needsVibe || !canHearVibes)
+        return !track.needsAnalysis && !track.needsInstruments && (!track.needsVibe || !canHearVibes) && (!canSuggestGenres || !track.needsGenre)
     }
 
-    /// Finds songs' BPM, key, instruments and vibe right away, whether or not the Mac is idle and it's been done before.
+    /// Finds songs' BPM, key, instruments, vibe and, if it isn't tagged, genre right away, whether or not the Mac is idle and it's been done before.
     func vibeCheck(_ songs: [Track.ID]) {
         guard let store else { return }
         vibeCheckQueue += songs.filter { tracks[$0] != nil && vibeChecks.insert($0).inserted }
@@ -362,9 +370,9 @@ final class LibraryModel {
             var running = 0
             while true {
                 while running < atOnce, !vibeCheckQueue.isEmpty {
-                    let id = vibeCheckQueue.removeFirst()
+                    let id = vibeCheckQueue.removeFirst(), jobs = tracks[id].map(SongChecker.jobs) ?? []
                     running += 1
-                    group.addTask(priority: .userInitiated) { (id, try await checker.check(URL(fileURLWithPath: id), Set(SongChecker.Job.allCases))) }
+                    group.addTask(priority: .userInitiated) { (id, try await checker.check(URL(fileURLWithPath: id), jobs)) }
                 }
                 guard let (id, findings) = try await group.next() else { break }
                 running -= 1
@@ -409,6 +417,11 @@ final class LibraryModel {
     /// Songs done so far, for Settings.
     var heardCount: Int { vibes.songCount }
     var analyzedCount: Int { tracks.values.count { !$0.needsAnalysis } }
+    /// Songs whose genre tag says too little, and how many of those have been listened to.
+    var vagueGenres: (all: Int, heard: Int) {
+        let vague = tracks.values.filter(\.hasVagueGenre)
+        return (vague.count, vague.count { !$0.needsGenre })
+    }
     var instrumentsCount: Int { tracks.values.count { !$0.needsInstruments } }
 
     // MARK: Edits
@@ -492,7 +505,7 @@ final class LibraryModel {
             func isFound(_ track: Track) -> Bool {
                 guard !words.isEmpty else { return true }
                 let key = track.key(preferTags: preferTags)?.value
-                let text = [track.title, track.artist, track.album ?? "", track.genre ?? "", key?.camelot ?? "", key?.name ?? ""]
+                let text = [track.title, track.artist, track.album ?? "", track.genre ?? "", track.suggestedGenres.joined(separator: " "), key?.camelot ?? "", key?.name ?? ""]
                     .joined(separator: " ")
                 return words.allSatisfy { word in
                     text.localizedStandardContains(word.text) || word.instruments.contains { track.instruments?.contains($0) == true }
@@ -842,7 +855,7 @@ struct TrackComparator: SortComparator, Hashable, Sendable {
         case .title: text(a.title, b.title)
         case .artist: text(a.artist, b.artist)
         case .album: text(a.album, b.album)
-        case .genre: text(a.genre, b.genre)
+        case .genre: text(a.bestGenre, b.bestGenre)
         case .bpm: number(a.bpm(preferTags: preferTags)?.value, b.bpm(preferTags: preferTags)?.value)
         case .key: number(a.key(preferTags: preferTags).map { Double($0.value.camelotOrder) },
                           b.key(preferTags: preferTags).map { Double($0.value.camelotOrder) })

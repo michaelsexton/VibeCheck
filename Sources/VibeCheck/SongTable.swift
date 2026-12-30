@@ -215,7 +215,12 @@ private final class SongCell: NSTableCellView {
         case .title: text(song.title)
         case .artist: text(song.artist)
         case .album: text(song.album ?? "")
-        case .genre: text(song.genre ?? "")
+        case .genre:
+            let guess = song.suggestedGenres
+            guard !guess.isEmpty else { return text(song.genre ?? "") }
+            // The question mark is the same as for a key that isn't certain.
+            label.textColor = .secondaryLabelColor
+            text("\(guess[0]) ?", help: "Sounds like \(guess.joined(separator: ", ")). " + (song.genre.map { "It’s tagged “\($0)”." } ?? "It has no genre tag."))
         case .duration:
             label.font = Self.digits
             label.textColor = .secondaryLabelColor

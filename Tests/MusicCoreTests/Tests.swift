@@ -258,7 +258,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(mixes.map(\.id) == ["20", "none", "12", "09"])
     #expect(index.closestFirst(mixes, to: "10", genres: [:]).map(\.id) == ["12", "09", "none", "20"])
     // A genre can outweigh a vibe.
-    let genres = ["none": GenreMatch(closeness: .same, genres: ["house"], isFromArtist: false), "12": GenreMatch(closeness: .distant, genres: ["folk"], isFromArtist: false)]
+    let genres = ["none": GenreMatch(closeness: .same, genres: ["house"], source: .tag), "12": GenreMatch(closeness: .distant, genres: ["folk"], source: .tag)]
     #expect(index.closestFirst(mixes, to: "10", genres: genres).map(\.id) == ["none", "09", "12", "20"])
     #expect(index.summary(of: "00", genre: "Trip Hop") == "Bright, calm trip hop")
     #expect(index.summary(of: "00", genre: nil) == "Bright, calm" && index.summary(of: "none", genre: "Trip Hop") == nil)
@@ -501,9 +501,50 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     tagged.genre = "Dream Pop"
     untagged.genre = "Other"
     var finder = GenreFinder { _ in [tagged, untagged] }
-    #expect(finder.compare(untagged, with: tagged) == GenreMatch(closeness: .same, genres: ["dream pop"], isFromArtist: true))
+    #expect(finder.compare(untagged, with: tagged) == GenreMatch(closeness: .same, genres: ["dream pop"], source: .artist))
     var unknown = GenreFinder { _ in [untagged] }
     #expect(unknown.compare(untagged, with: tagged) == nil)
+}
+
+@Test func genreGuesses() throws {
+    // Everything the model can say has a place on the map, apart from what isn't music or a genre.
+    let models = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Models/styles.json")
+    let styles = try JSONDecoder().decode([String].self, from: Data(contentsOf: models))
+    #expect(styles.count == 519 && Set(GenreGuess.special).isSubset(of: styles))
+    for style in styles {
+        let genres = GenreGuess.genres(of: style)
+        #expect(genres.allSatisfy { GenreMap.genre(named: $0) == $0 }, "\(style)")
+        if genres.isEmpty { #expect(["Brass & Military", "Children's", "Folk, World, & Country", "Non-Music"].contains { style.hasPrefix($0) }, "\(style)") }
+    }
+    // The same name can mean different things.
+    #expect(GenreGuess.genres(of: "Electronic---Hardcore") == ["techno"] && GenreGuess.genres(of: "Rock---Hardcore") == ["hardcore"])
+    #expect(GenreGuess.genres(of: "Hip Hop---Boom Bap") == ["hip hop"] && GenreGuess.genres(of: "Rock---Doom Metal") == ["metal"])
+
+    #expect(["Electronic", "Other", " ", "Electronica/Dance", "Alternative", "(17)"].allSatisfy(GenreMap.isVague) && GenreMap.isVague(nil))
+    #expect(!["Rock", "Electronic; House", "Stoner sitar"].contains(where: GenreMap.isVague))
+
+    var song = track("a", bpm: nil, key: nil), tagged = track("b", bpm: nil, key: nil)
+    tagged.genre = "Folk"
+    let house = [StyleGuess(style: "Electronic---Deep House", score: 0.71), StyleGuess(style: "Electronic---House", score: 0.6), StyleGuess(style: "Electronic---Techno", score: 0.46)]
+    song.styles = house
+    var finder = GenreFinder { _ in [tagged] }
+    #expect(song.suggestedGenres == ["Deep House", "House"] && song.bestGenre == "Deep House")
+    #expect(finder.genres(of: song).names == ["deep house", "house"] && finder.genres(of: song).source == .sound)
+    // A vague tag is still shown for what it is, next to the suggestion.
+    song.genre = "Electronic"
+    #expect(finder.headings(of: song) == ["electronic", "deep house", "house"] && finder.genres(of: song).source == .sound)
+    // Someone's own tag always wins, and an unsure guess is no better than none.
+    song.genre = "Techno"
+    #expect(song.suggestedGenres.isEmpty && song.bestGenre == "Techno" && finder.genres(of: song).names == ["techno"] && !song.needsGenre)
+    song.genre = nil
+    song.styles = [StyleGuess(style: "Rock---Lo-Fi", score: 0.39)]
+    #expect(song.needsGenre && song.suggestedGenres.isEmpty && finder.genres(of: song).names == ["folk"] && finder.genres(of: song).source == .artist)
+    // Only songs that need a genre are listened to for one, and it's kept when a file changes until that's done again.
+    #expect(SongChecker.jobs(for: song).contains(.genre) && !SongChecker.jobs(for: tagged).contains(.genre))
+    song.genreVersion = GenreListener.version
+    var edited = track("a", bpm: nil, key: nil)
+    edited.keepHistory(from: song)
+    #expect(!song.needsGenre && edited.styles == song.styles && edited.needsGenre)
 }
 
 /// Waiting for audio on every one of Swift's threads at once used to stop everything for good.
@@ -561,7 +602,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // Several are grouped by reason, most first, without listing them all.
     report.failures += (1...7).map { .init(song: song("Song \($0)"), reason: "The drive “media” isn’t connected", missing: Set(SongChecker.Job.allCases)) }
     #expect(report.title == "8 songs couldn’t be fully checked" && report.onlySong == nil)
-    #expect(report.message == "The drive “media” isn’t connected (no BPM, key, instruments, or vibe):\n" + (1...5).map { "“Song \($0)” by Artist\n" }.joined()
+    #expect(report.message == "The drive “media” isn’t connected (no BPM, key, instruments, vibe, or genre):\n" + (1...5).map { "“Song \($0)” by Artist\n" }.joined()
         + "and 2 more\n\nThe song is silent (no vibe):\n“Quiet” by Artist")
 }
 
@@ -574,6 +615,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         song.analysisVersion = done?.analysis
         song.instrumentsVersion = done?.instruments
         song.vibeVersion = done?.vibe
+        song.genreVersion = done.map { $0.analysis == 0 ? 0 : GenreListener.version }
         return song
     }
     let now = (analysis: AudioAnalyzer.version, instruments: InstrumentFinder.version, vibe: VibeListener.version)
@@ -583,17 +625,27 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         song("done", artist: "B", played: 3, done: now), song("unheard", artist: "G", played: 4, done: (now.analysis, now.instruments, 0)),
     ]
     let all = Set(SongChecker.Job.allCases)
-    let items = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, vibesOfUnplayed: true)
+    let items = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, hearsGenres: true, hearsUnplayed: true)
     #expect(items.map(\.song) == ["example", "unheard", "played lately", "played", "changed", "same artist", "other"])
     // Each song gets only what it still needs, all at once.
     #expect(items.map(\.jobs) == [all, [.vibe], all, all, all, all, all])
     // Leaving out unplayed songs still finds every song's BPM, key and instruments.
-    let fewer = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, vibesOfUnplayed: false)
+    let fewer = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, hearsGenres: true, hearsUnplayed: false)
     #expect(fewer.map(\.song) == items.map(\.song) && fewer.prefix(5) == items.prefix(5))
     #expect(fewer.suffix(2).allSatisfy { $0.jobs == [.analysis, .instruments] })
     // Without the model, a song that only lacks a vibe has nothing left to do.
-    #expect(!IdleQueue.items(songs, examples: [], hearsVibes: false, vibesOfUnplayed: true).contains { $0.song == "unheard" || $0.jobs.contains(.vibe) })
-    #expect(IdleQueue.items([songs[6]], examples: [], hearsVibes: true, vibesOfUnplayed: true).isEmpty)
+    #expect(!IdleQueue.items(songs, examples: [], hearsVibes: false, hearsGenres: true, hearsUnplayed: true).contains { $0.song == "unheard" || $0.jobs.contains(.vibe) })
+    #expect(IdleQueue.items([songs[6]], examples: [], hearsVibes: true, hearsGenres: true, hearsUnplayed: true).isEmpty)
+
+    // Songs whose tag says enough aren't listened to for their genre, nor is any without that model.
+    var tagged = songs[6]
+    (tagged.genre, tagged.genreVersion) = ("House", nil)
+    var untagged = tagged
+    untagged.genre = "Electronic"
+    func genreJobs(_ song: Track, hearsGenres: Bool) -> [Set<SongChecker.Job>] {
+        IdleQueue.items([song], examples: [], hearsVibes: true, hearsGenres: hearsGenres, hearsUnplayed: true).map(\.jobs)
+    }
+    #expect(genreJobs(tagged, hearsGenres: true).isEmpty && genreJobs(untagged, hearsGenres: true) == [[.genre]] && genreJobs(untagged, hearsGenres: false).isEmpty)
 
     // A file that was edited keeps its history and results until it is done again.
     var edited = track("done", bpm: nil, key: nil), old = songs[6]

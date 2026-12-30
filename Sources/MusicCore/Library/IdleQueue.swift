@@ -10,8 +10,8 @@ public enum IdleQueue {
 
     /// The songs with anything still to be done. First are those that matter to the user: examples of their own
     /// vibes, songs they've played, most recent first, and songs done before that need it again. Then come songs by
-    /// artists they've played, and the rest. Leaving out unplayed songs only applies to vibes.
-    public static func items(_ tracks: some Collection<Track>, examples: Set<Track.ID>, hearsVibes: Bool, vibesOfUnplayed: Bool) -> [Item] {
+    /// artists they've played, and the rest. Leaving out unplayed songs only applies to vibes and genres.
+    public static func items(_ tracks: some Collection<Track>, examples: Set<Track.ID>, hearsVibes: Bool, hearsGenres: Bool, hearsUnplayed: Bool) -> [Item] {
         var artistKeys: [String: String] = [:]
         func artist(_ track: Track) -> String {
             let name = track.primaryArtist
@@ -38,7 +38,8 @@ public enum IdleQueue {
             var jobs: Set<SongChecker.Job> = []
             if track.needsAnalysis { jobs.insert(.analysis) }
             if track.needsInstruments { jobs.insert(.instruments) }
-            if track.needsVibe, hearsVibes, tier < 3 || vibesOfUnplayed { jobs.insert(.vibe) }
+            if track.needsVibe, hearsVibes, tier < 3 || hearsUnplayed { jobs.insert(.vibe) }
+            if hearsGenres, tier < 3 || hearsUnplayed, track.needsGenre { jobs.insert(.genre) }
             return jobs.isEmpty ? nil : (Item(song: track.id, jobs: jobs), tier, order)
         }
         .sorted { ($0.tier, $0.order, $0.item.song) < ($1.tier, $1.order, $1.item.song) }.map(\.item)
@@ -54,5 +55,6 @@ private extension Track {
     /// Whether something found earlier is out of date, as opposed to never having been looked for.
     var wasDoneBefore: Bool {
         (needsAnalysis && analysisVersion != nil) || (needsInstruments && instrumentsVersion != nil) || (needsVibe && vibeVersion != nil)
+            || (genreVersion != nil && needsGenre)
     }
 }
