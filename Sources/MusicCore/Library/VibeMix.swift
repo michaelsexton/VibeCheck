@@ -29,6 +29,10 @@ public struct VibeMix: Sendable {
     public private(set) var unplaced: [Track] = []
     /// The user's songs with the ones between them, to be played or exported.
     public private(set) var songs: [Track] = []
+    /// Whether songs that were to be skipped had to be picked, because there weren't enough others.
+    public private(set) var repeatsSkipped = false
+    /// Every song that was picked from the library.
+    public var picks: [Track] { (gaps.flatMap { $0.steps ?? [] } + next).map(\.track) }
 
     public init() {}
 
@@ -41,12 +45,14 @@ public struct VibeMix: Sendable {
     /// How many songs to suggest after the last one.
     private static let nextCount = 10
 
-    public init(own: [Track], library: some Collection<Track>, vibes: VibeIndex, songsByArtist: @escaping (Track) -> [Track],
+    /// `skipping` are songs to pick only where nothing else fits.
+    public init(own: [Track], library: some Collection<Track>, skipping: [Track] = [], vibes: VibeIndex, songsByArtist: @escaping (Track) -> [Track],
                 preferTags: Bool, includeHalfAndDouble: Bool) {
         let finder = Finder(library: library, vibes: vibes, genres: GenreFinder(songsByArtist: songsByArtist),
                             preferTags: preferTags, halfAndDouble: includeHalfAndDouble)
         // Counting every own song as used, wherever it is.
         var used = Set(own.map(finder.name))
+        let skipped = Set(skipping.map(finder.name))
         for track in own {
             if Task.isCancelled { return }
             guard finder.ends(of: track) != nil else {
@@ -55,7 +61,11 @@ public struct VibeMix: Sendable {
                 continue
             }
             if let last {
-                let bridge = finder.bridge(from: last, to: track, avoiding: used)
+                var bridge = finder.bridge(from: last, to: track, avoiding: used.union(skipped))
+                if bridge == nil, !skipped.isEmpty {
+                    bridge = finder.bridge(from: last, to: track, avoiding: used)
+                    if bridge != nil { repeatsSkipped = true }
+                }
                 used.formUnion((bridge ?? []).map(finder.name))
                 gaps.append(Gap(from: last, to: track, steps: bridge.map { bridge in
                     zip([last] + bridge, bridge).compactMap { finder.step($1, after: $0) }
@@ -65,7 +75,14 @@ public struct VibeMix: Sendable {
             songs.append(track)
             last = track
         }
-        if let last { next = finder.next(after: last, avoiding: used, limit: Self.nextCount).compactMap { finder.step($0, after: last) } }
+        guard let last else { return }
+        var after = finder.next(after: last, avoiding: used.union(skipped), limit: Self.nextCount)
+        if after.count < Self.nextCount, !skipped.isEmpty {
+            let more = finder.next(after: last, avoiding: used.union(after.map(finder.name)), limit: Self.nextCount - after.count)
+            if !more.isEmpty { repeatsSkipped = true }
+            after += more
+        }
+        next = after.compactMap { finder.step($0, after: last) }
     }
 
     /// What a song has to be mixed by.

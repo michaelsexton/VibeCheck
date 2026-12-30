@@ -530,6 +530,9 @@ final class LibraryModel {
 
     /// The mixes made so far, kept so that one doesn't change while it's being looked at, played or exported.
     @ObservationIgnored private var mixes: [CustomVibe.ID: (from: MixSource, mix: VibeMix)] = [:]
+    /// Songs passed over because the user asked for others, until they ask for the best again.
+    @ObservationIgnored private var skipped: [CustomVibe.ID: Set<Track.ID>] = [:]
+    enum MixChange { case refresh, others }
     /// What a mix depends on, apart from the songs that could fill its gaps.
     private struct MixSource: Equatable {
         let own: [Track.ID]
@@ -556,18 +559,29 @@ final class LibraryModel {
         return hasher.finalize()
     }
 
-    /// Songs that lead from each of the vibe's examples to the next. `refresh` looks again at songs analyzed since.
-    func mix(for vibe: CustomVibe, halfAndDouble: Bool, refresh: Bool = false) async -> VibeMix {
+    /// Songs that lead from each of the vibe's examples to the next. `refresh` picks the best again, counting songs analyzed
+    /// since, and `others` picks the best that haven't been shown yet.
+    func mix(for vibe: CustomVibe, halfAndDouble: Bool, _ change: MixChange? = nil) async -> VibeMix {
         let source = mixSource(for: vibe, halfAndDouble: halfAndDouble)
-        if !refresh, let known = mixes[vibe.id], known.from == source { return known.mix }
+        if change == nil, let known = mixes[vibe.id], known.from == source { return known.mix }
+        var skipped = change == .refresh ? [] : skipped[vibe.id] ?? []
+        if change == .others, let shown = mixes[vibe.id]?.mix { skipped.formUnion(shown.picks.map(\.id)) }
+        let skipping = skipped.compactMap { self.tracks[$0] }
         let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
         let work = Task.detached(priority: .userInitiated) {
-            VibeMix(own: source.own.compactMap { tracks[$0] }, library: tracks.values, vibes: vibes,
+            VibeMix(own: source.own.compactMap { tracks[$0] }, library: tracks.values, skipping: skipping, vibes: vibes,
                     songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } },
                     preferTags: preferTags, includeHalfAndDouble: halfAndDouble)
         }
         let mix = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        if !Task.isCancelled { mixes[vibe.id] = (source, mix) }
+        if Task.isCancelled { return mix }
+        // Once they run out, start over, so that the next press doesn't show the same ones.
+        self.skipped[vibe.id] = mix.repeatsSkipped ? [] : skipped
+        // The examples may have been changed meanwhile.
+        if let now = customVibes.first(where: { $0.id == vibe.id }), mixSource(for: now, halfAndDouble: halfAndDouble) != source {
+            return await self.mix(for: now, halfAndDouble: halfAndDouble)
+        }
+        mixes[vibe.id] = (source, mix)
         return mix
     }
 

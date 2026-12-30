@@ -112,7 +112,9 @@ Drag the example songs into any order; double-click a song to open its page.
 VibeMix, a switch on a vibe's page, picks the songs under "More like these" to fill the gaps between the examples, in the order
 they're in. Each song starts within ±6% of the tempo the last one ended at and in a key that mixes with it. Among those that fit, it
 prefers songs whose vibe and genre lie between the two examples, and different artists. From 90 BPM in B major to 110 in A minor takes five
-songs. After the last example come some that would mix well next. The picks stay until the examples or their order change, or you press Refresh.
+songs. After the last example come some that would mix well next. The picks stay until the examples or their order change.
+"Try other songs" replaces them with the next best that haven't been shown yet, starting over when they run out. Refresh goes back
+to the best, counting songs analyzed since.
 
 Export to Playlist, on a vibe's page or by right-clicking it, saves the examples and the songs listed after them, or with VibeMix on, the examples with the songs that fill
 the gaps between them. M3U8

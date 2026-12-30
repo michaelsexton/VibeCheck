@@ -10,6 +10,7 @@ struct VibeDetail: View {
     @State private var selection: Set<Track.ID> = []
     @State private var matches: [Track] = []
     @State private var mix: VibeMix?
+    @State private var isPicking = false
     @AppStorage("mixHalfAndDouble") private var halfAndDouble = false
 
     var body: some View {
@@ -55,10 +56,14 @@ struct VibeDetail: View {
                             Text("More like these")
                             Spacer()
                             if isMix {
-                                Button("Refresh", systemImage: "arrow.clockwise") {
-                                    Task { mix = await library.mix(for: vibe, halfAndDouble: halfAndDouble, refresh: true) }
+                                if isPicking { ProgressView().controlSize(.small) }
+                                Group {
+                                    Button("Try other songs", systemImage: "shuffle") { pick(.others) }.disabled(mix?.picks.isEmpty != false)
+                                        .help("Replaces these with the next best songs that haven’t been shown yet")
+                                    Button("Refresh", systemImage: "arrow.clockwise") { pick(.refresh) }
+                                        .help("Goes back to the best songs, counting those analyzed since these were picked")
                                 }
-                                .buttonStyle(.borderless).help("Looks for better songs among those analyzed since these were picked")
+                                .buttonStyle(.borderless).disabled(isPicking)
                             }
                         }
                     }
@@ -88,6 +93,14 @@ struct VibeDetail: View {
         }
         .navigationTitle(vibe.name)
         .navigationSubtitle("Vibe")
+    }
+
+    private func pick(_ change: LibraryModel.MixChange) {
+        isPicking = true
+        Task {
+            mix = await library.mix(for: vibe, halfAndDouble: halfAndDouble, change)
+            isPicking = false
+        }
     }
 
     private var isMix: Bool { vibe.isMix == true }

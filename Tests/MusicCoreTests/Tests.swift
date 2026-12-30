@@ -359,6 +359,18 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // The same song isn't used twice.
     let again = mix([song("a", 100, "8A"), song("b", 111, "8A"), song("c", 100, "8A")], [song("x", 105.4, "8A", "X"), song("y", 105.5, "8A", "Y")])
     #expect(again.songs.count == 5 && Set(again.songs.map(\.id)).count == 5)
+
+    // Asking for others skips those already shown, wherever something else fits.
+    func others(_ library: [Track], _ skipping: [Track]) -> VibeMix {
+        VibeMix(own: [slow, fast], library: library, skipping: skipping, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)
+    }
+    let first = others(library, []), second = others(library, first.picks), third = others(library, first.picks + second.picks)
+    #expect(first.picks.count == 15 && !first.repeatsSkipped && second.gaps[0].steps != nil && third.gaps[0].steps != nil)
+    #expect(Set(first.picks.map(\.id)).isDisjoint(with: second.picks.map(\.id)) && !second.repeatsSkipped)
+    #expect(Set((first.picks + second.picks).map(\.id)).isDisjoint(with: third.gaps[0].steps!.map(\.id)))
+    // With nothing else to pick, the same ones come back rather than leaving a gap.
+    let only = others(first.picks, first.picks)
+    #expect(only.repeatsSkipped && only.gaps[0].steps != nil && !only.next.isEmpty)
 }
 
 @Test func genreGroups() async {
