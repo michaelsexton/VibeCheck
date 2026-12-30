@@ -436,6 +436,17 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let before = swap(first, first.previous[2].id, library)!.mix
     #expect(before.previous.count == 10 && !first.picks.contains(before.previous[2].track) && before.songs == first.songs && Set(before.previous.map(\.track.artist)).count == 10)
     #expect(before.next.map(\.id) == first.next.map(\.id) && before.gaps[0].steps!.map(\.id) == first.gaps[0].steps!.map(\.id))
+    // Both ends have songs in every key that mixes, and still do after swapping any of them.
+    func keys(_ steps: [VibeMix.Step]) -> [KeyRelation: Int] { Dictionary(grouping: steps, by: \.match.relation).mapValues(\.count) }
+    func isVaried(_ steps: [VibeMix.Step]) -> Bool { steps.count == 10 && keys(steps).count == 4 && keys(steps).values.allSatisfy { $0 >= 2 } }
+    #expect(isVaried(first.previous) && isVaried(first.next) && isVaried(second.next))
+    for (i, step) in first.next.enumerated() { #expect(swap(first, step.id, library)!.mix.next[i].match.relation == step.match.relation) }
+    for (i, step) in first.previous.enumerated() { #expect(swap(first, step.id, library)!.mix.previous[i].match.relation == step.match.relation) }
+    // Not at the price of a song in a far off genre, unless there's nothing else.
+    let house = song("house", 100, "10A", genre: "House")
+    let near = (0..<12).map { song("near \($0)", 100, "10A", genre: "House") } + [song("up", 105, "11A", genre: "Deep House")]
+    let varied = mix([house], near + [song("metal", 100, "9A", genre: "Metal")])
+    #expect(varied.next.count == 10 && keys(varied.next) == [.same: 9, .stepUp: 1] && keys(varied.previous) == [.same: 3, .stepDown: 1])
     // Picks are added where they are in the mix, in its order, and the user's songs stay in theirs.
     let three = mix([fast, unknown, slow, song("other", 108, "Am")], library), own = ["fast", "unknown", "slow", "other"]
     let (one1, two2) = (three.gaps[0].steps!.map(\.id), three.gaps[1].steps!.map(\.id))

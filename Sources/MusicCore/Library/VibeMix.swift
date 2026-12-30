@@ -61,6 +61,8 @@ public struct VibeMix: Sendable {
     private static let width = 60
     /// How many songs to suggest before the first one, and after the last.
     private static let edgeCount = 10
+    /// How many of those are in each key that mixes, if there are enough songs that sound close to it.
+    private static let perKey = 2
 
     /// `skipping` are songs to pick only where nothing else fits.
     public init(own: [Track], library: some Collection<Track>, skipping: [Track] = [], vibes: VibeIndex, songsByArtist: @escaping (Track) -> [Track],
@@ -95,18 +97,18 @@ public struct VibeMix: Sendable {
         }
         guard let first, let last else { return }
         /// The best that aren't to be skipped, then the best of those if there aren't enough.
-        func suggest(_ find: (_ avoiding: Set<Int>, _ limit: Int) -> [Track]) -> [Track] {
-            var found = find(used.union(skipped), Self.edgeCount)
+        func suggest(_ find: (_ avoiding: Set<Int>, _ found: [Track]) -> [Track]) -> [Track] {
+            var found = find(used.union(skipped), [])
             if found.count < Self.edgeCount, !skipped.isEmpty {
-                let more = find(used.union(found.map(finder.name)), Self.edgeCount - found.count)
+                let more = find(used.union(found.map(finder.name)), found)
                 if !more.isEmpty { repeatsSkipped = true }
                 found += more
             }
             used.formUnion(found.map(finder.name))
             return found
         }
-        next = suggest { finder.next(after: last, avoiding: $0, limit: $1) }.compactMap { finder.step($0, after: last) }
-        previous = suggest { finder.previous(before: first, avoiding: $0, limit: $1) }.compactMap { finder.step($0, before: first) }
+        next = suggest { finder.varied(finder.after(last), like: last, avoiding: $0, besides: $1) }.compactMap { finder.step($0, after: last) }
+        previous = suggest { finder.varied(finder.before(first), like: first, avoiding: $0, besides: $1) }.compactMap { finder.step($0, before: first) }
     }
 
     /// Puts the next best song in place of one that was picked, leaving the rest as it is. `skipping` are songs to pick only if
@@ -123,13 +125,13 @@ public struct VibeMix: Sendable {
         var mix = self
         if let last, let i = next.firstIndex(where: { $0.id == id }) {
             let others = next.map(\.track).filter { $0.id != id }
-            guard let new = choose(finder.next(after: last, avoiding: used, notBy: others, limit: .max)), let step = finder.step(new.track, after: last) else { return nil }
+            guard let new = choose(finder.others(finder.after(last), like: last, avoiding: used, notBy: others, insteadOf: id)), let step = finder.step(new.track, after: last) else { return nil }
             mix.next[i] = step
             return (mix, new.ranOut)
         }
         if let first, let i = previous.firstIndex(where: { $0.id == id }) {
             let others = previous.map(\.track).filter { $0.id != id }
-            guard let new = choose(finder.previous(before: first, avoiding: used, notBy: others, limit: .max)), let step = finder.step(new.track, before: first) else { return nil }
+            guard let new = choose(finder.others(finder.before(first), like: first, avoiding: used, notBy: others, insteadOf: id)), let step = finder.step(new.track, before: first) else { return nil }
             mix.previous[i] = step
             return (mix, new.ranOut)
         }
@@ -338,36 +340,63 @@ public struct VibeMix: Sendable {
             return found.sorted { ($0.cost, $0.song) < ($1.cost, $1.song) }.map { songs[$0.song].track }
         }
 
-        /// Songs that mix with this one and are most like it, one from each other artist.
-        func next(after track: Track, avoiding used: Set<Int>, notBy others: [Track] = [], limit: Int) -> [Track] {
+        /// A song that mixes with another, whichever comes first.
+        struct Neighbor { let song: Int, relation: KeyRelation, cost: Double }
+
+        func after(_ track: Track) -> [Neighbor] {
             guard let end = ends(of: track)?.end else { return [] }
-            var fitting: [(song: Int, cost: Double)] = []
-            for (relation, choice) in choices(after: end) {
-                for song in choice { fitting.append((song, Self.cost(relation, change: songs[song].ends.start.bpm / end.bpm - 1))) }
+            return choices(after: end).flatMap { relation, choice in
+                choice.map { Neighbor(song: $0, relation: relation, cost: Self.cost(relation, change: songs[$0].ends.start.bpm / end.bpm - 1)) }
             }
-            return mostLike(track, fitting, avoiding: used, notBy: others, limit: limit)
         }
 
-        /// The same for songs that this one mixes with after them.
-        func previous(before track: Track, avoiding used: Set<Int>, notBy others: [Track] = [], limit: Int) -> [Track] {
+        func before(_ track: Track) -> [Neighbor] {
             guard let start = ends(of: track)?.start else { return [] }
-            var fitting: [(song: Int, cost: Double)] = []
-            for (song, one) in songs.enumerated() {
+            return songs.enumerated().compactMap { song, one in
                 let change = start.bpm / one.ends.end.bpm - 1
-                guard abs(change) <= MixMatch.tempoRange + 1e-9, let relation = KeyRelation(from: one.ends.end.key, to: start.key) else { continue }
-                fitting.append((song, Self.cost(relation, change: change)))
+                guard abs(change) <= MixMatch.tempoRange + 1e-9, let relation = KeyRelation(from: one.ends.end.key, to: start.key) else { return nil }
+                return Neighbor(song: song, relation: relation, cost: Self.cost(relation, change: change))
             }
-            return mostLike(track, fitting, avoiding: used, notBy: others, limit: limit)
         }
 
-        private func mostLike(_ track: Track, _ fitting: [(song: Int, cost: Double)], avoiding used: Set<Int>, notBy others: [Track], limit: Int) -> [Track] {
+        /// Best first, with whether each sounds close enough to be picked for its key.
+        private func ranked(_ neighbors: [Neighbor], like track: Track, avoiding used: Set<Int>) -> [(neighbor: Neighbor, isClose: Bool)] {
             let distance = distance(from: track)
-            let found = fitting.filter { !used.contains(labels($0.song).name) }.map { (song: $0.song, cost: $0.cost + distance($0.song)) }
-            var artists = Set(([track] + others).map(artist)), best: [Track] = []
-            for (song, _) in found.sorted(by: { ($0.cost, $0.song) < ($1.cost, $1.song) }) where best.count < limit {
-                if artists.insert(labels(song).artist).inserted { best.append(songs[song].track) }
+            // No further than one that nothing is known about.
+            let limit = Self.genreCost(nil) + Self.vibeCost(nil) + 1e-9
+            return neighbors.filter { !used.contains(labels($0.song).name) }.map { one in
+                let away = distance(one.song)
+                return (Neighbor(song: one.song, relation: one.relation, cost: one.cost + away), away <= limit)
             }
-            return best
+            .sorted { ($0.neighbor.cost, $0.neighbor.song) < ($1.neighbor.cost, $1.neighbor.song) }
+        }
+
+        /// Up to `edgeCount` songs with those in `found`: some in each key, then those that fit best. One from each other artist.
+        func varied(_ neighbors: [Neighbor], like track: Track, avoiding used: Set<Int>, besides found: [Track]) -> [Track] {
+            let ranked = ranked(neighbors, like: track, avoiding: used), known = Set(found.map(\.id))
+            var artists = Set(([track] + found).map(artist)), left = VibeMix.edgeCount - found.count
+            var counts: [KeyRelation: Int] = [:], best: [Neighbor] = []
+            for one in neighbors where known.contains(songs[one.song].track.id) { counts[one.relation, default: 0] += 1 }
+            func pick(_ one: Neighbor) {
+                guard left > 0, artists.insert(labels(one.song).artist).inserted else { return }
+                best.append(one)
+                counts[one.relation, default: 0] += 1
+                left -= 1
+            }
+            for (one, isClose) in ranked where isClose && counts[one.relation, default: 0] < VibeMix.perKey { pick(one) }
+            for (one, _) in ranked where left > 0 { pick(one) }
+            return best.sorted { ($0.cost, $0.song) < ($1.cost, $1.song) }.map { songs[$0.song].track }
+        }
+
+        /// What could take a song's place, best first, starting with those in the same key so that there's still some of each.
+        func others(_ neighbors: [Neighbor], like track: Track, avoiding used: Set<Int>, notBy others: [Track], insteadOf old: Track.ID) -> [Track] {
+            let relation = neighbors.first { songs[$0.song].track.id == old }?.relation
+            let ranked = ranked(neighbors, like: track, avoiding: used)
+            func isAlike(_ one: (neighbor: Neighbor, isClose: Bool)) -> Bool { one.isClose && one.neighbor.relation == relation }
+            var artists = Set(([track] + others).map(artist))
+            return (ranked.filter(isAlike) + ranked.filter { !isAlike($0) }).compactMap { one in
+                artists.insert(labels(one.neighbor.song).artist).inserted ? songs[one.neighbor.song].track : nil
+            }
         }
 
         private static func cost(_ relation: KeyRelation, change: Double) -> Double {
