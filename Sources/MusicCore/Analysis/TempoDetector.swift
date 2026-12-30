@@ -6,6 +6,7 @@ enum TempoDetector {
 
     private static let frame = 1024
     static let hop = 256
+    private static let slowest = 55.0, fastest = 210.0
 
     /// `sections` is what most of the song has when it's judged in parts, which is a second opinion.
     static func detect(_ samples: [Float], sampleRate: Double, sections: Double? = nil) -> Result? {
@@ -17,10 +18,9 @@ enum TempoDetector {
             if score > best.score { best = (bpm, score) }
         }
         guard best.score > 0 else { return nil }
-
-        var exact = rhythm.refine(best.bpm)
+        var exact = rhythm.refine(betterRival(of: best.bpm, in: rhythm) ?? best.bpm)
         if let sections, !isSame(sections, exact), !isSame(sections, exact * dotted) {
-            exact = [0.25, 0.5, 1, 2, 4].map { sections * $0 }.filter { (55...210).contains($0) }.max { rhythm.score($0) < rhythm.score($1) } ?? exact
+            exact = [0.25, 0.5, 1, 2, 4].map { sections * $0 }.filter { (slowest...fastest).contains($0) }.max { rhythm.score($0) < rhythm.score($1) } ?? exact
         }
         return Result(bpm: rounded(exact), confidence: rhythm.confidence(exact))
     }
@@ -33,7 +33,26 @@ enum TempoDetector {
     static func isSame(_ a: Double, _ b: Double) -> Bool {
         let octaves = log2(a / b)
         return abs(octaves - octaves.rounded()) < 0.0145
+    }
 
+    /// The preference for tempos people tend to tap is for choosing between half and double time, but it can also
+    /// favor a tempo that is off by a third or a quarter. One of those that clearly fits better is the right one.
+    private static func betterRival(of bpm: Double, in rhythm: Rhythm) -> Double? {
+        func isPossible(_ bpm: Double) -> Bool { (slowest...fastest).contains(bpm) }
+        var best = (bpm: 0.0, fit: 1.1 * rhythm.comb(bpm))
+        for ratio in [2.0 / 3, 3.0 / 4, 4.0 / 3, 3.0 / 2] {
+            for octave in [0.5, 1, 2] {
+                for nudge in [0.99, 0.995, 1, 1.005, 1.01] {
+                    let rival = bpm * ratio * octave * nudge
+                    guard isPossible(rival) else { continue }
+                    let fit = rhythm.comb(rival)
+                    if fit > best.fit { best = (rival, fit) }
+                }
+            }
+        }
+        let rival = best.bpm
+        guard rival > 0 else { return nil }
+        return [rival / 2, rival, rival * 2].filter(isPossible).max { rhythm.score($0) < rhythm.score($1) }
     }
 
     /// Most produced music sits on a whole-number tempo.
