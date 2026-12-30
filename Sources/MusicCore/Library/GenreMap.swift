@@ -219,6 +219,9 @@ public enum GenreMap {
         ["electronic", "dance"].contains(genre) || parsed.genres[genre]?.parents.contains("electronic") == true
     }
 
+    /// Whether an electronic genre is often built on real players, live or sampled.
+    static func isOftenPlayed(_ genre: String) -> Bool { ["downtempo", "trip hop"].contains(genre) }
+
     /// Whether a genre is a kind of rock, including new wave, which is also pop.
     static func isRock(_ genre: String) -> Bool { genre == "rock" || parsed.genres[genre]?.parents.contains("rock") == true }
 
@@ -245,7 +248,7 @@ public enum GenreMap {
     }
 }
 
-/// Where a song's genre comes from. The last two are for songs without a useful tag.
+/// Where a song's genre comes from. The last two are for songs without a tag that is useful and fits.
 public enum GenreSource: Sendable {
     case tag
     /// How the song sounds.
@@ -257,7 +260,7 @@ public enum GenreSource: Sendable {
     public var explanation: String? {
         switch self {
         case .tag: nil
-        case .sound: "going by how it sounds because its genre tag is missing or vague"
+        case .sound: "going by how it sounds because its genre tag is missing, vague or doesn’t fit"
         case .artist: "going by the artist’s other songs because this one has no genre tag"
         }
     }
@@ -299,16 +302,16 @@ public struct GenreFinder {
     }
 
     private static func heard(_ track: Track) -> [String]? {
-        guard let styles = track.styles, track.hasVagueGenre else { return nil }
+        guard let styles = track.styles, track.goesBySound else { return nil }
         let genres = GenreGuess.genres(styles)
         return genres.isEmpty ? nil : genres
     }
 
     /// What to list a song under: its genres, or its tag as it is if that names none on the map. A song with a vague
-    /// tag is listed under that and what it sounds like.
+    /// tag is listed under that and what it sounds like, but one whose tag is clearly off only under the latter.
     mutating func headings(of track: Track) -> [String] {
         let own = GenreMap.genres(in: track.genre)
-        if let heard = Self.heard(track) { return own + heard.filter { !own.contains($0) } }
+        if let heard = Self.heard(track) { return (track.hasVagueGenre ? own : []) + heard.filter { !own.contains($0) } }
         if !own.isEmpty { return own }
         let tag = track.genre?.trimmingCharacters(in: .whitespaces) ?? ""
         if tag.contains(where: \.isLetter), !GenreName.meaningless.contains(tag.lowercased()) { return [tag.lowercased()] }

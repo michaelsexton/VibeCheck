@@ -37,7 +37,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     /// The finder version that last processed this file, 0 if the file has changed since, or nil if still pending.
     public var instrumentsVersion: Int?
 
-    /// What the song sounds like, best first. Only looked for if its genre tag is missing or vague.
+    /// What the song sounds like, best first. Its genre tag usually goes before this; see `goesBySound`.
     public var styles: [StyleGuess]?
     /// The listener version that last guessed this file's genre, 0 if the file has changed since, or nil if none has.
     public var genreVersion: Int?

@@ -168,13 +168,13 @@ public struct VibeIndex: Sendable {
     /// The qualities a song has most clearly, such as ["Dark", "Airy"], leaving out any that repeat each other or the genre.
     public func description(of id: Track.ID, genre: String? = nil) -> [String] {
         let named = Set((genre ?? "").lowercased().split { !$0.isLetter }.map(String.init))
-        // "Synthetic house" says nothing new, and "organic house" sounds like a contradiction.
-        let genres = GenreMap.genres(in: genre), isElectronic = genres.contains(where: GenreMap.isElectronic)
+        // "Synthetic house" says nothing new, and "organic house" sounds like a contradiction, though "organic trip hop" doesn't.
         // Rock is expected to be played by people, so only the opposite is worth saying.
-        let isRock = genres.contains(where: GenreMap.isRock)
+        let genres = GenreMap.genres(in: genre), electronic = genres.filter(GenreMap.isElectronic)
+        let canBeSynthetic = electronic.isEmpty, canBeOrganic = electronic.allSatisfy(GenreMap.isOftenPlayed) && !genres.contains(where: GenreMap.isRock)
         let found = VibeScale.allCases.compactMap { scale -> Quality? in
             guard let place = place(of: id, on: scale), let word = place >= Self.clearly ? scale.high : place <= 1 - Self.clearly ? scale.low : nil,
-                  !named.contains(word.lowercased()), !(scale == .organic && (isElectronic || isRock && place > 0.5)) else { return nil }
+                  !named.contains(word.lowercased()), scale != .organic || (place > 0.5 ? canBeOrganic : canBeSynthetic) else { return nil }
             return Quality(word: word, scale: scale, high: place > 0.5, strength: abs(place - 0.5))
         }
         let chosen = Self.strongest(found, limit: Self.wordsToDescribe)

@@ -27,9 +27,8 @@ private struct GeneralSettings: View {
                     LabeledContent("Vibes heard", value: "\(library.heardCount.formatted()) of \(library.trackCount.formatted())")
                 }
                 if library.canSuggestGenres {
-                    let genres = library.vagueGenres
-                    LabeledContent("Genres checked", value: "\(genres.heard.formatted()) of \(genres.all.formatted())")
-                        .help("For songs with no genre tag, or a vague one such as “Electronic”. The tags themselves aren’t changed.")
+                    LabeledContent("Genres checked", value: "\(library.genresCount.formatted()) of \(library.trackCount.formatted())")
+                        .help("Used where a song’s genre tag is missing, vague or clearly doesn’t fit. The tags themselves aren’t changed.")
                 }
                 if library.canHearVibes || library.canSuggestGenres {
                     Toggle("Hear the vibe and genre of songs I haven’t played", isOn: $library.hearsUnplayed)

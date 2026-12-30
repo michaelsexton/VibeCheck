@@ -5,6 +5,9 @@ public enum GenreGuess {
     /// Below this score, a song is left without a suggestion. On 553 tagged songs, guesses above it named the same or a
     /// closely related genre 85% of the time.
     static let sure = 0.4
+    /// From this score, a guess that clearly disagrees with the tag replaces it. In a 360-song library that was 26 songs,
+    /// nearly all of them for the better, such as "Disco" for a song tagged "Pop".
+    static let surer = 0.6
     static let most = 2
 
     /// The styles a song clearly has, best first, such as ["Deep House", "House"].
@@ -14,6 +17,20 @@ public enum GenreGuess {
         for guess in styles where guess.score >= sure && !names.contains(name(guess.style)) { names.append(name(guess.style)) }
         return Array(names.prefix(most))
     }
+
+    /// Whether a guess is sure enough to go before a tag, and more than a finer or neighboring name for the same thing.
+    /// A tag that isn't on the map can't be compared, so it stays.
+    static func overrules(_ tag: String?, _ styles: [StyleGuess]) -> Bool {
+        guard let tag, let first = styles.first, first.score >= surer else { return false }
+        // Asked as often as the names above. Only the styles that are sure count.
+        let key = ([tag] + styles.filter { $0.score >= sure }.prefix(most).map(\.style)).joined(separator: "\n")
+        if let known = overruled.withLock({ $0[key] }) { return known }
+        let result = GenreMap.closeness(GenreMap.genres(in: tag), genres(styles)).map { $0 >= .related } ?? false
+        overruled.withLock { $0[key] = result }
+        return result
+    }
+
+    private static let overruled = Lock(initialState: [String: Bool]())
 
     /// The same as `GenreMap` spells them. A style that isn't on the map becomes the genre it belongs to.
     static func genres(_ styles: [StyleGuess]) -> [String] {
@@ -101,13 +118,15 @@ public enum GenreGuess {
 public extension Track {
     /// Whether the file's genre tag is missing or says too little to go by, such as "Other" or "Electronic".
     var hasVagueGenre: Bool { GenreMap.isVague(genre) }
-    var needsGenre: Bool { hasVagueGenre && genreVersion != GenreListener.version }
-    /// What the song sounds like, best first, such as ["Deep House", "House"]. Empty if its tag says enough already or
+    var needsGenre: Bool { genreVersion != GenreListener.version }
+    /// Whether to go by what the song sounds like, if that's known, because its tag says too little or is clearly off.
+    var goesBySound: Bool { styles.map { hasVagueGenre || GenreGuess.overrules(genre, $0) } ?? false }
+    /// What the song sounds like, best first, such as ["Deep House", "House"]. Empty if its tag is good enough or
     /// if it isn't clear.
-    var suggestedGenres: [String] { styles.map { hasVagueGenre ? GenreGuess.names($0) : [] } ?? [] }
-    /// The tag, or if it's too vague what the song sounds like instead.
+    var suggestedGenres: [String] { styles.map { goesBySound ? GenreGuess.names($0) : [] } ?? [] }
+    /// The tag, or if it's too vague or clearly off what the song sounds like instead.
     var bestGenre: String? {
-        guard let first = styles?.first, first.score >= GenreGuess.sure, hasVagueGenre else { return genre }
+        guard let first = styles?.first, first.score >= GenreGuess.sure, goesBySound else { return genre }
         return GenreGuess.name(first.style)
     }
 }

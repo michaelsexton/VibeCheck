@@ -25,7 +25,7 @@ public struct CheckReport: Sendable {
 
     public var message: String {
         if let failure = failures.first, failures.count == 1 {
-            let missing = Self.names(failure.missing), isAll = failure.missing.isSuperset(of: SongChecker.jobs(for: failure.song))
+            let missing = Self.names(failure.missing), isAll = failure.missing == Set(SongChecker.Job.allCases)
             let place = [failure.song.artist, failure.song.album ?? ""].filter { !$0.isEmpty }.joined(separator: " – ")
             return "\(failure.reason), so its \(missing) couldn’t be found.\(isAll ? "" : " Everything else was checked.")"
                 + (place.isEmpty ? "" : "\n\n\(place)")

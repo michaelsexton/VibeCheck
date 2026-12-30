@@ -55,8 +55,8 @@ BPM, key, instruments, vibe and suggested genres are worked out only while the a
 it for five minutes (or its display is asleep). Work stops within a couple of seconds when someone
 returns. Examples in My Vibes come first, then songs you've played, then songs done before whose files
 have changed. Next are songs by artists you've played, then the rest in a fixed shuffle; Settings can leave out the
-vibes and genres of those last two groups. Each song gets everything it still needs in one go (`SongChecker`). From scratch that is about
-3.5 songs a second on an M4. While songs are waiting and the Mac is plugged in, the app keeps it from going to
+vibes and genres of those last two groups. Each song gets everything it still needs in one go (`SongChecker`). Hearing genres
+is the slowest part, at a little over one song a second (360 songs took under five minutes). While songs are waiting and the Mac is plugged in, the app keeps it from going to
 sleep by itself, though not its display.
 
 Suggested songs and artists you don't have open a page of their own, tagged "Not in library", with details from
@@ -109,15 +109,15 @@ each other and whether another wording gives similar results; retro to futuristi
 so take the words as a good guess. `--only-scales` changes them without listening to any song again.
 
 The song page describes a song in words, with its genre ("Dark, airy trip hop"), using the two that stand out most. Words that say much the same, such as euphoric and bright, aren't
-used together, "menacing" stands for dark and intense, and electronic genres aren't also called synthetic or organic, nor rock genres (or new wave) organic. Mixes well
+used together, "menacing" stands for dark and intense, and electronic genres aren't also called synthetic or organic, nor rock genres (or new wave) organic. Downtempo and trip hop can be organic, as they often use real players or samples of them. Mixes well
 says how each match compares: "Darker, calmer" where they are at least a third of the
 library apart on a scale, naming the two biggest differences, or "Same vibe" if they are on at most one of the six. Matches closest in vibe and genre come first, and equally close ones go by tempo and key.
 
 Genres are compared with a hand-drawn map of which ones border on each other (`GenreMap`): chillwave is close to dream pop
 and synthpop, related to shoegaze, and far from death metal. It copes with different spellings and with several genres in one tag. A
-song without a useful genre tag gets what it sounds like (see Genres), or else the one the artist's other songs most often have. "Related genres only" hides the rest.
+song whose genre tag is missing, vague or clearly off gets what it sounds like (see Genres), or else the one the artist's other songs most often have. "Related genres only" hides the rest.
 
-"Vibe Check this Song" (or Album, or Artist) on a page finds the BPM, key, instruments, vibe and, if the tag says too little, genre right away, again if that has
+"Vibe Check this Song" (or Album, or Artist) on a page finds the BPM, key, instruments, vibe and genre right away, again if that has
 been done before, without waiting for the Mac to be idle or plugged in. If a song can't be fully checked, a message says which one, what
 is missing and why: for instance that it's silent, that its file is damaged or that its drive isn't connected.
 
@@ -160,12 +160,14 @@ says how many of those there are.
 ## Genres
 
 Songs are grouped by the genres in their tags, however those are spelled, using the same map as "Mixes well". A song with several
-genres is under each of them, and one without a useful tag is under what it sounds like, or else those of the artist's other songs. Tags that aren't on the map
+genres is under each of them, and one whose tag is missing, vague or clearly off is under what it sounds like, or else those of the artist's other songs. Tags that aren't on the map
 are listed as they are. Each genre shows the ones close to it.
 
-Songs with no genre tag, or a vague one such as "Electronic", "Alternative" or "Other", are listened to for up to two suggestions: "Sounds like
-Deep House, House" on the song page and a gray "Deep House ?" in the Songs table. They count for searching, filtering,
-Mixes well and VibeMix, but are never written to the file or exported, and a proper tag always replaces them.
+Every song is also listened to for up to two genres of its own. They are used if the tag is missing or vague, such as "Electronic",
+"Alternative" or "Other", or if they clearly disagree with it and the first scores at least 0.60 of 1: "Sounds like
+Disco, Soul" on the page of a song tagged "Pop", and a gray "Disco ?" in the Songs table. They then count for searching, filtering,
+Mixes well and VibeMix, but are never written to the file or exported, and the song page still shows the tag. A guess that is only finer than the tag or
+next to it, such as Deep House for House, changes nothing. In a 360-song library, 26 of 253 specific tags were replaced.
 
 They come from MAEST, a model trained on 519 Discogs styles, which averages three half-minute excerpts per song on the GPU. On 553
 songs from 26 genres, its first guess matched the tag 57% of the time against 43% for a classifier trained on CLAP and this library's

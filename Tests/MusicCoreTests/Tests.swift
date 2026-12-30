@@ -325,6 +325,11 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // An electronic genre needs neither "synthetic" nor "organic".
     #expect(words([.organic], genre: "Electronic").isEmpty && words([], [.organic], genre: "Deep House").isEmpty)
     #expect(words([.organic], genre: "Funk") == ["Organic"] && words([], [.organic], genre: "Hip Hop") == ["Synthetic"])
+    // Downtempo and trip hop are often built on real players, unless they're mixed with something that isn't.
+    for genre in ["Downtempo", "Trip-Hop", "Electronic; Trip Hop"] {
+        #expect(words([.organic], genre: genre) == ["Organic"] && words([], [.organic], genre: genre).isEmpty, "\(genre)")
+    }
+    #expect(words([.organic], genre: "Trip Hop; House").isEmpty)
     // Rock is organic anyway, but synthetic rock is worth pointing out.
     for rock in ["Rock", "Indie Rock", "Punk", "Heavy Metal", "Shoegaze", "New Wave"] {
         #expect(words([.organic], genre: rock).isEmpty && words([], [.organic], genre: rock) == ["Synthetic"])
@@ -631,14 +636,26 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // A vague tag is still shown for what it is, next to the suggestion.
     song.genre = "Electronic"
     #expect(finder.headings(of: song) == ["electronic", "deep house", "house"] && finder.genres(of: song).source == .sound)
-    // Someone's own tag always wins, and an unsure guess is no better than none.
-    song.genre = "Techno"
-    #expect(song.suggestedGenres.isEmpty && song.bestGenre == "Techno" && finder.genres(of: song).names == ["techno"] && !song.needsGenre)
+    // A tag wins over a guess that is only finer or next to it, and one that isn't on the map can't be judged.
+    for tag in ["House", "Tech House", "Stoner sitar"] {
+        song.genre = tag
+        #expect(!song.goesBySound && song.suggestedGenres.isEmpty && song.bestGenre == tag, "\(tag)")
+    }
+    #expect(finder.genres(of: song).source != .sound)
+    // One that clearly disagrees wins if it's surer than that, and the song is no longer listed under its tag.
+    song.genre = "Pop"
+    func disco(_ score: Double) -> [StyleGuess] { [StyleGuess(style: "Funk / Soul---Disco", score: score), StyleGuess(style: "Funk / Soul---Soul", score: 0.5)] }
+    song.styles = disco(0.6)
+    #expect(song.suggestedGenres == ["Disco", "Soul"] && song.bestGenre == "Disco")
+    #expect(finder.genres(of: song).source == .sound && finder.headings(of: song) == ["disco", "soul"])
+    song.styles = disco(0.59)
+    #expect(song.suggestedGenres.isEmpty && song.bestGenre == "Pop" && finder.headings(of: song) == ["pop"] && finder.genres(of: song).source == .tag)
+    // An unsure guess is no better than none.
     song.genre = nil
     song.styles = [StyleGuess(style: "Rock---Lo-Fi", score: 0.39)]
     #expect(song.needsGenre && song.suggestedGenres.isEmpty && finder.genres(of: song).names == ["folk"] && finder.genres(of: song).source == .artist)
-    // Only songs that need a genre are listened to for one, and it's kept when a file changes until that's done again.
-    #expect(SongChecker.jobs(for: song).contains(.genre) && !SongChecker.jobs(for: tagged).contains(.genre))
+    // Songs with a tag are listened to as well, and what was heard is kept when a file changes until that's done again.
+    #expect(tagged.needsGenre && !tagged.goesBySound)
     song.genreVersion = GenreListener.version
     var edited = track("a", bpm: nil, key: nil)
     edited.keepHistory(from: song)
@@ -735,7 +752,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(!IdleQueue.items(songs, examples: [], hearsVibes: false, hearsGenres: true, hearsUnplayed: true).contains { $0.song == "unheard" || $0.jobs.contains(.vibe) })
     #expect(IdleQueue.items([songs[6]], examples: [], hearsVibes: true, hearsGenres: true, hearsUnplayed: true).isEmpty)
 
-    // Songs whose tag says enough aren't listened to for their genre, nor is any without that model.
+    // Songs are listened to for their genre whatever their tag says, but not without that model.
     var tagged = songs[6]
     (tagged.genre, tagged.genreVersion) = ("House", nil)
     var untagged = tagged
@@ -743,7 +760,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     func genreJobs(_ song: Track, hearsGenres: Bool) -> [Set<SongChecker.Job>] {
         IdleQueue.items([song], examples: [], hearsVibes: true, hearsGenres: hearsGenres, hearsUnplayed: true).map(\.jobs)
     }
-    #expect(genreJobs(tagged, hearsGenres: true).isEmpty && genreJobs(untagged, hearsGenres: true) == [[.genre]] && genreJobs(untagged, hearsGenres: false).isEmpty)
+    #expect(genreJobs(tagged, hearsGenres: true) == [[.genre]] && genreJobs(untagged, hearsGenres: true) == [[.genre]] && genreJobs(untagged, hearsGenres: false).isEmpty)
 
     // A file that was edited keeps its history and results until it is done again.
     var edited = track("done", bpm: nil, key: nil), old = songs[6]

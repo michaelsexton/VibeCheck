@@ -95,7 +95,7 @@ struct SongDetail: View {
                 Text(about.joined(separator: ", ")).foregroundStyle(.secondary)
                 if !track.suggestedGenres.isEmpty {
                     Text("Sounds like \(track.suggestedGenres.joined(separator: ", "))").foregroundStyle(.secondary).textSelection(.enabled)
-                        .help("A guess from the sound, because the song \(track.genre == nil ? "has no genre tag" : "is only tagged “\(track.genre!)”"). The file isn’t changed.")
+                        .help("A guess from the sound, because the song \(track.genre.map { track.hasVagueGenre ? "is only tagged “\($0)”" : "doesn’t sound like its tag, “\($0)”" } ?? "has no genre tag"). The file isn’t changed.")
                 }
                 OwnershipTag(isOwned: true).padding(.top, 4)
             }

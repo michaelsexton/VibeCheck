@@ -333,7 +333,7 @@ final class LibraryModel {
         return !track.needsAnalysis && !track.needsInstruments && (!track.needsVibe || !canHearVibes) && (!canSuggestGenres || !track.needsGenre)
     }
 
-    /// Finds songs' BPM, key, instruments, vibe and, if it isn't tagged, genre right away, whether or not the Mac is idle and it's been done before.
+    /// Finds songs' BPM, key, instruments, vibe and genre right away, whether or not the Mac is idle and it's been done before.
     func vibeCheck(_ songs: [Track.ID]) {
         guard let store else { return }
         vibeCheckQueue += songs.filter { tracks[$0] != nil && vibeChecks.insert($0).inserted }
@@ -370,7 +370,7 @@ final class LibraryModel {
             var running = 0
             while true {
                 while running < atOnce, !vibeCheckQueue.isEmpty {
-                    let id = vibeCheckQueue.removeFirst(), jobs = tracks[id].map(SongChecker.jobs) ?? []
+                    let id = vibeCheckQueue.removeFirst(), jobs = tracks[id] == nil ? [] : Set(SongChecker.Job.allCases)
                     running += 1
                     group.addTask(priority: .userInitiated) { (id, try await checker.check(URL(fileURLWithPath: id), jobs)) }
                 }
@@ -417,11 +417,7 @@ final class LibraryModel {
     /// Songs done so far, for Settings.
     var heardCount: Int { vibes.songCount }
     var analyzedCount: Int { tracks.values.count { !$0.needsAnalysis } }
-    /// Songs whose genre tag says too little, and how many of those have been listened to.
-    var vagueGenres: (all: Int, heard: Int) {
-        let vague = tracks.values.filter(\.hasVagueGenre)
-        return (vague.count, vague.count { !$0.needsGenre })
-    }
+    var genresCount: Int { tracks.values.count { !$0.needsGenre } }
     var instrumentsCount: Int { tracks.values.count { !$0.needsInstruments } }
 
     // MARK: Edits

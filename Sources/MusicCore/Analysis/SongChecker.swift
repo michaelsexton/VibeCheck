@@ -40,11 +40,6 @@ public struct SongChecker: Sendable {
         self.genreListener = genreListener
     }
 
-    /// Everything worth finding out about a song. A genre is only suggested if its own tag says too little.
-    public static func jobs(for track: Track) -> Set<Job> {
-        track.hasVagueGenre ? Set(Job.allCases) : Set(Job.allCases).subtracting([.genre])
-    }
-
     public func check(_ url: URL, _ jobs: Set<Job>) async throws -> Findings {
         async let analysis = result(jobs.contains(.analysis)) { try await AudioAnalyzer.analyze(url: url) }
         async let instruments = result(jobs.contains(.instruments)) { try await InstrumentFinder.instruments(in: url) }
