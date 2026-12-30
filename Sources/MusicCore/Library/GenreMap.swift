@@ -185,6 +185,13 @@ public enum GenreMap {
         return exact.isEmpty ? found : exact
     }
 
+    /// Genres next to this one, and for a broad one those that belong to it, by name.
+    public static func neighbours(of genre: String) -> [String] {
+        guard let entry = parsed.genres[genre] else { return [] }
+        let members = isBroad(genre) ? parsed.genres.filter { $0.value.parents.contains(genre) }.map(\.key) : []
+        return entry.neighbours.union(members).sorted()
+    }
+
     private static func isBroad(_ genre: String) -> Bool { parsed.genres[genre]?.parents.contains(broad) == true }
 
     /// Nil if either list is empty. Songs with several genres are as close as those are on average,
@@ -240,6 +247,15 @@ public struct GenreFinder {
         let names = counts.max { ($0.value, $1.key.joined()) < ($1.value, $0.key.joined()) }?.key ?? []
         known[artist] = names
         return (names, true)
+    }
+
+    /// What to list a song under: its genres, or its tag as it is if that names none on the map.
+    mutating func headings(of track: Track) -> [String] {
+        let own = GenreMap.genres(in: track.genre)
+        if !own.isEmpty { return own }
+        let tag = track.genre?.trimmingCharacters(in: .whitespaces) ?? ""
+        if tag.contains(where: \.isLetter), !GenreName.meaningless.contains(tag.lowercased()) { return [tag.lowercased()] }
+        return genres(of: track).names
     }
 
     /// Nil unless both songs' genres are known.

@@ -7,10 +7,20 @@ public struct ArtistEntry: Identifiable, Hashable, Sendable {
     public let mbid: String?
 }
 
+public struct GenreEntry: Identifiable, Hashable, Sendable {
+    /// As `GenreMap` spells it.
+    public let id: String
+    /// In path order.
+    public let songs: [Track.ID]
+    public var name: String { GenreName.title(id) }
+}
+
 /// The library arranged by artist, album and song name, for browsing and quick lookups.
 public struct LibraryGroups: Sendable {
     public private(set) var artists: [ArtistEntry] = []
     public private(set) var albums: [Album] = []
+    /// By name. A song with several genres is in each, and one without gets those of the artist's other songs.
+    public private(set) var genres: [GenreEntry] = []
     /// Songs by `ArtistName.normalize` of the artist they're filed under, in path order.
     public private(set) var byArtist: [String: [Track.ID]] = [:]
     /// Songs by `SongName.key`, in path order.
@@ -46,9 +56,19 @@ public struct LibraryGroups: Sendable {
             let order = a.name.localizedStandardCompare(b.name)
             return order == .orderedSame ? a.id < b.id : order == .orderedAscending
         }
+        genres = Self.genres(groups)
         byArtist = groups.mapValues { $0.map(\.id).sorted() }
         self.albums = await albums
         self.bySong = await bySong
+    }
+
+    private static func genres(_ artists: [String: [Track]]) -> [GenreEntry] {
+        var finder = GenreFinder { artists[ArtistName.normalize($0.primaryArtist)] ?? [] }
+        var songs: [String: [Track.ID]] = [:]
+        for track in artists.values.joined() {
+            for genre in finder.headings(of: track) { songs[genre, default: []].append(track.id) }
+        }
+        return songs.map { GenreEntry(id: $0, songs: $1.sorted()) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private static func songs(_ tracks: [Track.ID: Track]) async -> [String: [Track.ID]] {

@@ -11,7 +11,9 @@ struct SongsView: View {
     var body: some View {
         @Bindable var library = library
         SongTable(songs: library.visibleTracks, version: library.listVersion, preferTags: library.preferTags,
-                  sortOrder: $library.sortOrder, selection: $selection, open: showSong, menu: menu)
+                  sortOrder: $library.sortOrder, selection: $selection, open: showSong) {
+            songMenu(for: $0, in: library.visibleTracks, library: library, player: player, showSong: showSong, showArtist: showArtist)
+        }
         .overlay {
             if library.visibleTracks.isEmpty, !library.searchText.isEmpty {
                 ContentUnavailableView.search(text: library.searchText)
@@ -47,37 +49,39 @@ struct SongsView: View {
     }
 }
 
-extension SongsView {
-    private func menu(for ids: Set<Track.ID>) -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
-        if let id = ids.first, ids.count == 1, let track = library.track(id) {
-            items += [
-                ActionItem("Show Song Info") { showSong(id) },
-                ActionItem("Play") { player.play(track, in: library.visibleTracks) },
-                ActionItem("Find Similar Artists") { showArtist(ArtistName.normalize(track.primaryArtist)) },
-                .separator(),
-            ]
-        }
-        let vibes = NSMenu()
-        vibes.autoenablesItems = false
-        vibes.items = library.customVibes.map { vibe in
-            ActionItem(vibe.name, enabled: !ids.isSubset(of: vibe.examples)) { library.add(ids, to: vibe.id) }
-        }
-        if !vibes.items.isEmpty { vibes.addItem(.separator()) }
-        vibes.addItem(ActionItem("New Vibe…") { library.naming = .new(from: ids.sorted()) })
-        let add = NSMenuItem(title: "Add to Vibe", action: nil, keyEquivalent: "")
-        add.submenu = vibes
-        return items + [
-            add,
+/// What right-clicking songs in a table offers.
+@MainActor func songMenu(for ids: Set<Track.ID>, in list: [Track], library: LibraryModel, player: Player,
+                         showSong: @escaping (Track.ID) -> Void, showArtist: @escaping (ArtistEntry.ID) -> Void) -> [NSMenuItem] {
+    var items: [NSMenuItem] = []
+    if let id = ids.first, ids.count == 1, let track = library.track(id) {
+        items += [
+            ActionItem("Show Song Info") { showSong(id) },
+            ActionItem("Play") { player.play(track, in: list) },
+            ActionItem("Find Similar Artists") { showArtist(ArtistName.normalize(track.primaryArtist)) },
             .separator(),
-            ActionItem("Double BPM") { library.scaleBPM(ids, by: 2) },
-            ActionItem("Halve BPM") { library.scaleBPM(ids, by: 0.5) },
-            ActionItem("Undo BPM Changes", enabled: ids.contains { library.track($0)?.correctedBPM != nil }) { library.resetBPM(ids) },
-            .separator(),
-            ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(ids.map { URL(fileURLWithPath: $0) }) },
         ]
     }
+    let vibes = NSMenu()
+    vibes.autoenablesItems = false
+    vibes.items = library.customVibes.map { vibe in
+        ActionItem(vibe.name, enabled: !ids.isSubset(of: vibe.examples)) { library.add(ids, to: vibe.id) }
+    }
+    if !vibes.items.isEmpty { vibes.addItem(.separator()) }
+    vibes.addItem(ActionItem("New Vibe…") { library.naming = .new(from: ids.sorted()) })
+    let add = NSMenuItem(title: "Add to Vibe", action: nil, keyEquivalent: "")
+    add.submenu = vibes
+    return items + [
+        add,
+        .separator(),
+        ActionItem("Double BPM") { library.scaleBPM(ids, by: 2) },
+        ActionItem("Halve BPM") { library.scaleBPM(ids, by: 0.5) },
+        ActionItem("Undo BPM Changes", enabled: ids.contains { library.track($0)?.correctedBPM != nil }) { library.resetBPM(ids) },
+        .separator(),
+        ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(ids.map { URL(fileURLWithPath: $0) }) },
+    ]
+}
 
+extension SongsView {
     private var vibeTitle: String {
         let chosen = VibeScale.allCases.compactMap { scale in library.vibeFilter[scale].map { $0 ? scale.high : scale.low } }
         return chosen.isEmpty ? "Vibe" : chosen.joined(separator: ", ")

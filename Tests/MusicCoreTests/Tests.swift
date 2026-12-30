@@ -313,6 +313,20 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect((0..<24).allSatisfy { MusicalKey(parsing: MusicalKey(rawValue: $0)!.shortName)?.rawValue == $0 })
 }
 
+@Test func genreGroups() async {
+    func song(_ path: String, _ artist: String, _ genre: String?) -> (Track.ID, Track) {
+        var song = track(path, bpm: nil, key: nil)
+        (song.artist, song.genre) = (artist, genre)
+        return (path, song)
+    }
+    let groups = await LibraryGroups(Dictionary(uniqueKeysWithValues: [
+        song("a", "A", "Hip-Hop"), song("b", "B", "hip hop; Soul"), song("c", "A", nil), song("d", "C", "Podcast"), song("e", "C", "podcast"), song("f", "D", "Other"), song("g", "D", "(52)"),
+    ]))
+    #expect(groups.genres.map(\.name) == ["Hip hop", "Podcast", "Soul"])
+    #expect(groups.genres.map(\.songs) == [["a", "b", "c"], ["d", "e"], ["b"]])
+    #expect(GenreMap.neighbours(of: "deep house").contains("house") && GenreMap.neighbours(of: "rock").contains("punk") && GenreMap.neighbours(of: "podcast").isEmpty)
+}
+
 @Test func genres() {
     #expect(GenreMap.strays.isEmpty)
     #expect(["Hip-Hop", "hip hop", "Hip.Hop", "Rap & Hip-Hop"].allSatisfy { GenreMap.genres(in: $0) == ["hip hop"] })

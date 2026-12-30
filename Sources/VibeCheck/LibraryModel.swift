@@ -12,6 +12,7 @@ final class LibraryModel {
     private(set) var folders: [String] = []
     var artists: [ArtistEntry] { groups.artists }
     var albums: [Album] { groups.albums }
+    var genres: [GenreEntry] { groups.genres }
     private var groups = LibraryGroups()
     /// The songs shown in the table, after search and sort.
     private(set) var visibleTracks: [Track] = [] { didSet { listVersion += 1 } }
@@ -494,6 +495,24 @@ final class LibraryModel {
     func tracks(byArtistID id: String) -> [Track] {
         (groups.byArtist[id] ?? []).compactMap { tracks[$0] }
             .sorted { ($0.album ?? "", $0.trackNumber ?? 0, $0.title) < ($1.album ?? "", $1.trackNumber ?? 0, $1.title) }
+    }
+
+    func songs(in genre: GenreEntry, by order: [TrackComparator]) async -> [Track] {
+        let tracks = tracks, preferTags = preferTags
+        return await Task.detached(priority: .userInitiated) {
+            let order = order.map { comparator in
+                var comparator = comparator
+                comparator.preferTags = preferTags
+                return comparator
+            }
+            return genre.songs.compactMap { tracks[$0] }.sorted { a, b in
+                for comparator in order {
+                    let result = comparator.compare(a, b)
+                    if result != .orderedSame { return result == .orderedAscending }
+                }
+                return a.path < b.path
+            }
+        }.value
     }
 
     // MARK: Vibe

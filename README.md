@@ -121,6 +121,12 @@ Songs are grouped by album and album artist, with covers read from the files' ta
 artist is missing, three or more artists on one album in the same folder count as a compilation.
 Songs without an album tag appear only under Songs and Artists.
 
+## Genres
+
+Songs are grouped by the genres in their tags, however those are spelled, using the same map as "Mixes well". A song with several
+genres is under each of them, and one without a useful tag is under those of the artist's other songs. Tags that aren't on the map
+are listed as they are. Each genre shows the ones close to it.
+
 ## Large libraries
 
 Tested with 100,000 files. Grouping, sorting, searching and matching run off the main thread
