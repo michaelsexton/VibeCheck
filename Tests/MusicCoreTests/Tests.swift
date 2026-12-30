@@ -234,7 +234,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         songs.append(String(format: "%02d", i), [2 * cos(angle), 2 * sin(angle)])
         if i < 5 { few.append(String(format: "%02d", i), [cos(angle), sin(angle)]) }
     }
-    let scales: VibeIndex.Directions = ["dark": [[-1, 1]], "intense": [[-1, 1], [0, 1]], "dreamy": [[1, -1]]]
+    let scales: VibeIndex.Directions = ["dark": [[-1, 1]], "intense": [[-1, 1], [0, 1]], "groovy": [[-1, 1]]]
     let index = VibeIndex(songs, scales: scales)
     #expect(index.nearest(to: "00", limit: 2) == ["01", "02"])
     #expect(index.nearest(to: "none", limit: 5).isEmpty)
@@ -243,11 +243,13 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(index.matching(["none"], limit: 3).isEmpty && index.matching([], limit: 3).isEmpty)
     #expect(index.place(of: "00", on: .dark) == 0 && index.place(of: "20", on: .dark) == 1 && index.place(of: "10", on: .dark) == 0.5)
     #expect(index.description(of: "20") == ["Dark", "Intense", "Groovy", "Menacing"])
-    #expect(index.description(of: "00") == ["Bright", "Calm", "Dreamy"] && index.description(of: "10").isEmpty)
+    #expect(index.description(of: "00") == ["Bright", "Calm"] && index.description(of: "10").isEmpty)
     #expect(index.place(of: "none", on: .dark) == nil && !index.isClearly("none", .dark, high: false))
     // Song 20 is the darkest, most intense and grooviest; 00 is the opposite.
     #expect(index.comparison(of: "20", with: "10") == "Darker, more intense, groovier")
-    #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer, dreamier")
+    #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer, less groovy")
+    // A scale the model has no wording for says nothing.
+    #expect(index.place(of: "20", on: .tense) == nil)
     #expect(index.comparison(of: "12", with: "10") == "Same vibe" && index.comparison(of: "none", with: "10") == nil)
     // The closest vibes move to the front; among equals the closest tempo still leads.
     let mixes = MixMatch.find(for: track("10", bpm: 100, key: "8A"), in: [
@@ -258,8 +260,8 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // A genre can outweigh a vibe.
     let genres = ["none": GenreMatch(closeness: .same, genres: ["house"], isFromArtist: false), "12": GenreMatch(closeness: .distant, genres: ["folk"], isFromArtist: false)]
     #expect(index.closestFirst(mixes, to: "10", genres: genres).map(\.id) == ["none", "09", "12", "20"])
-    #expect(index.summary(of: "00", genre: "Trip Hop") == "Bright, calm, dreamy trip hop")
-    #expect(index.summary(of: "00", genre: nil) == "Bright, calm, dreamy" && index.summary(of: "none", genre: "Trip Hop") == nil)
+    #expect(index.summary(of: "00", genre: "Trip Hop") == "Bright, calm trip hop")
+    #expect(index.summary(of: "00", genre: nil) == "Bright, calm" && index.summary(of: "none", genre: "Trip Hop") == nil)
     #expect(index.summary(of: "10", genre: "Electronic;Pop") == "Electronic music without a strong vibe")
     #expect(index.summary(of: "10", genre: "Other") == "No strong vibe")
     #expect(["UK Garage", "French touch", "R&B", "Techno/Minimal"].map(GenreName.inSentence) == ["UK garage", "French touch", "R&B", "techno/minimal"])
@@ -267,6 +269,37 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let small = VibeIndex(few, scales: scales)
     #expect(small.place(of: "00", on: .dark) == nil && small.nearest(to: "00", limit: 1) == ["01"])
     #expect(VibeIndex().nearest(to: "00", limit: 1).isEmpty && !VibeIndex().contains("00"))
+}
+
+@Test func manyVibeScales() {
+    var songs = VibeVectors()
+    for i in 0..<21 {
+        let angle = Float(i) / 20 * .pi / 2
+        songs.append(String(format: "%02d", i), [cos(angle), sin(angle)])
+    }
+    let up: [[Float]] = [[-1, 1]], down: [[Float]] = [[1, -1]]
+    // Song 20 is at the high end of every scale but the last.
+    var scales = Dictionary(uniqueKeysWithValues: VibeScale.allCases.map { ($0.rawValue, up) })
+    scales["live"] = down
+    let index = VibeIndex(songs, scales: scales)
+    // Only so many words are used, and none that repeats the genre.
+    #expect(index.description(of: "20") == ["Dark", "Intense", "Dreamy", "Groovy", "Menacing"])
+    #expect(index.comparison(of: "20", with: "00") == "Darker, more intense, dreamier")
+    let electronic = VibeIndex(songs, scales: ["live": down, "tense": up])
+    #expect(electronic.summary(of: "20", genre: "House") == "Tense, electronic house")
+    #expect(electronic.summary(of: "20", genre: "Electronic") == "Tense electronic music")
+    // Songs 0 and 8 are far apart along the first axis but next to each other along the second.
+    var spread = VibeVectors()
+    for i in 0..<21 {
+        let x = Float(i) / 40, y = Float(i * 8 % 21) / 40
+        spread.append(String(format: "%02d", i), [x, y, (1 - x * x - y * y).squareRoot()])
+    }
+    scales = Dictionary(uniqueKeysWithValues: VibeScale.allCases.map { ($0.rawValue, [[0, 1, 0]]) })
+    scales["tense"] = [[1, 0, 0]]
+    // One scale in seven is still the same vibe, but two aren't.
+    #expect(VibeIndex(spread, scales: scales).comparison(of: "08", with: "00") == "Same vibe")
+    scales["hyped"] = [[1, 0, 0]]
+    #expect(VibeIndex(spread, scales: scales).comparison(of: "08", with: "00") == "Tenser, more hyped")
 }
 
 @Test func libraryMovesToTheNewName() async throws {

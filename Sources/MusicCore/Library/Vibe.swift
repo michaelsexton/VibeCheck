@@ -1,16 +1,21 @@
 import Accelerate
 import Foundation
 
-/// A pair of opposite qualities that a song sits between.
+/// A quality that songs have more or less of, usually with an opposite.
 public enum VibeScale: String, CaseIterable, Sendable {
-    case dark, intense, dreamy
+    case dark, intense, dreamy, groovy, tense, hyped, live
 
     public var high: String { rawValue.capitalized }
-    public var low: String {
+    /// Nil if a song at this end merely lacks the quality, which says little about how it does sound.
+    public var low: String? {
         switch self {
         case .dark: "Bright"
         case .intense: "Calm"
-        case .dreamy: "Groovy"
+        case .dreamy: "Punchy"
+        case .groovy: nil
+        case .tense: "Relaxed"
+        case .hyped: "Sad"
+        case .live: "Electronic"
         }
     }
 
@@ -19,7 +24,11 @@ public enum VibeScale: String, CaseIterable, Sendable {
         switch self {
         case .dark: high ? "darker" : "brighter"
         case .intense: high ? "more intense" : "calmer"
-        case .dreamy: high ? "dreamier" : "groovier"
+        case .dreamy: high ? "dreamier" : "punchier"
+        case .groovy: high ? "groovier" : "less groovy"
+        case .tense: high ? "tenser" : "more relaxed"
+        case .hyped: high ? "more hyped" : "sadder"
+        case .live: high ? "more live" : "more electronic"
         }
     }
 }
@@ -90,6 +99,8 @@ public struct VibeIndex: Sendable {
     public static let clearly = 2.0 / 3
     /// How far apart on a scale two songs must be to be told apart by it.
     public static let noticeable = 1.0 / 3
+    /// How many words describe a song at most, and how many compare two. More would be hard to take in.
+    static let wordsToDescribe = 4, wordsToCompare = 3
 
     /// For each scale, directions through CLAP's space from its low to its high end.
     public typealias Directions = [String: [[Float]]]
@@ -119,8 +130,10 @@ public struct VibeIndex: Sendable {
         var places: [VibeScale: [Double]] = [:]
         if count >= Self.minimumSongs {
             for scale in VibeScale.allCases {
+                let wordings = (scales[scale.rawValue] ?? []).filter { $0.count == vectors.size }
+                guard !wordings.isEmpty else { continue }
                 var totals = [Double](repeating: 0, count: count)
-                for wording in scales[scale.rawValue] ?? [] where wording.count == vectors.size {
+                for wording in wordings {
                     let scores = vDSP.floatToDouble(vectors.along(wording))
                     let mean = vDSP.mean(scores)
                     let spread = max(vDSP.rootMeanSquare(vDSP.add(-mean, scores)), 1e-9)
@@ -152,11 +165,15 @@ public struct VibeIndex: Sendable {
         return high ? place >= Self.clearly : place <= 1 - Self.clearly
     }
 
-    /// The qualities a song clearly has, such as ["Dark", "Dreamy"].
-    public func description(of id: Track.ID) -> [String] {
-        var words = VibeScale.allCases.compactMap { scale in
-            isClearly(id, scale, high: true) ? scale.high : isClearly(id, scale, high: false) ? scale.low : nil
+    /// The qualities a song has most clearly, such as ["Dark", "Dreamy"], leaving out any that the genre already names.
+    public func description(of id: Track.ID, genre: String? = nil) -> [String] {
+        let named = Set((genre ?? "").lowercased().split { !$0.isLetter }.map(String.init))
+        let found = VibeScale.allCases.compactMap { scale -> (word: String, strength: Double)? in
+            guard let place = place(of: id, on: scale), let word = place >= Self.clearly ? scale.high : place <= 1 - Self.clearly ? scale.low : nil,
+                  !named.contains(word.lowercased()) else { return nil }
+            return (word, abs(place - 0.5))
         }
+        var words = Self.strongest(found, limit: Self.wordsToDescribe)
         // Dark and intense together is what listeners call menacing.
         if isClearly(id, .dark, high: true), isClearly(id, .intense, high: true) { words.append("Menacing") }
         return words
@@ -164,8 +181,9 @@ public struct VibeIndex: Sendable {
 
     /// A phrase such as "Dark, calm, dreamy trip hop", or nil if the song hasn't been placed.
     public func summary(of id: Track.ID, genre: String?) -> String? {
-        guard place(of: id, on: .dark) != nil else { return nil }
-        let words = description(of: id).joined(separator: ", ").lowercased(), genre = genre.flatMap(GenreName.inSentence)
+        guard contains(id), !places.isEmpty else { return nil }
+        let genre = genre.flatMap(GenreName.inSentence)
+        let words = description(of: id, genre: genre).joined(separator: ", ").lowercased()
         let phrase = switch (words.isEmpty, genre) {
         case (false, let genre?): "\(words) \(genre)"
         case (false, nil): words
@@ -175,29 +193,39 @@ public struct VibeIndex: Sendable {
         return phrase.prefix(1).uppercased() + phrase.dropFirst()
     }
 
-    /// How another song's vibe differs, such as "Darker, calmer", or "Same vibe". Nil unless both have been placed.
+    /// How another song's vibe differs most, such as "Darker, calmer", or "Same vibe" if it hardly does.
+    /// Nil unless both have been placed.
     public func comparison(of other: Track.ID, with id: Track.ID) -> String? {
-        guard let words = differences(of: other, from: id) else { return nil }
-        let phrase = words.joined(separator: ", ")
-        return phrase.isEmpty ? "Same vibe" : phrase.prefix(1).uppercased() + phrase.dropFirst()
+        guard let found = differences(of: other, from: id) else { return nil }
+        guard steps(found.count) > 0 else { return "Same vibe" }
+        let phrase = Self.strongest(found, limit: Self.wordsToCompare).joined(separator: ", ")
+        return phrase.prefix(1).uppercased() + phrase.dropFirst()
     }
 
-    /// Puts the songs closest to `id` in vibe and genre first, otherwise keeping the order. Each scale on which the
-    /// vibe differs counts as much as one step in genre. Songs not known to be close go after those that are.
+    /// Puts the songs closest to `id` in vibe and genre first, otherwise keeping the order. A vibe that differs on
+    /// every scale counts as much as a distant genre. Songs not known to be close go after those that are.
     public func closestFirst(_ matches: [MixMatch], to id: Track.ID, genres: [Track.ID: GenreMatch]) -> [MixMatch] {
         let ranks = matches.map { match in
-            (differences(of: match.id, from: id)?.count ?? 1) + (genres[match.id]?.closeness ?? .related).rawValue
+            (differences(of: match.id, from: id).map { steps($0.count) } ?? 1) + (genres[match.id]?.closeness ?? .related).rawValue
         }
         return matches.indices.sorted { (ranks[$0], $0) < (ranks[$1], $1) }.map { matches[$0] }
     }
 
-    private func differences(of other: Track.ID, from id: Track.ID) -> [String]? {
-        var words: [String] = []
-        for scale in VibeScale.allCases {
-            guard let a = place(of: id, on: scale), let b = place(of: other, on: scale) else { return nil }
-            if abs(b - a) >= Self.noticeable { words.append(scale.comparative(high: b > a)) }
+    /// From 0 for none of the scales to 3 for all of them, however many there are, so that adding
+    /// scales neither makes "Same vibe" rare nor makes genre matter less.
+    private func steps(_ differing: Int) -> Int { Int((Double(differing * 3) / Double(max(places.count, 1))).rounded()) }
+
+    private func differences(of other: Track.ID, from id: Track.ID) -> [(word: String, strength: Double)]? {
+        guard !places.isEmpty, contains(id), contains(other) else { return nil }
+        return VibeScale.allCases.compactMap { scale in
+            guard let a = place(of: id, on: scale), let b = place(of: other, on: scale), abs(b - a) >= Self.noticeable else { return nil }
+            return (scale.comparative(high: b > a), abs(b - a))
         }
-        return words
+    }
+
+    /// The words with the most behind them, in their original order.
+    private static func strongest(_ words: [(word: String, strength: Double)], limit: Int) -> [String] {
+        words.indices.sorted { (-words[$0].strength, $0) < (-words[$1].strength, $1) }.prefix(limit).sorted().map { words[$0].word }
     }
 
     /// How alike songs are to this one, from -1 for opposites to 1. Nil if it hasn't been heard.

@@ -48,7 +48,7 @@ struct FilterBar: View {
 
     private var vibeTitle: String {
         let chosen = library.filter.vibe
-        return chosen.isEmpty ? "Vibe" : VibeScale.allCases.compactMap { scale in chosen[scale].map { $0 ? scale.high : scale.low } }.joined(separator: ", ")
+        return Self.short(VibeScale.allCases.compactMap { scale in chosen[scale].map { $0 ? scale.high : scale.lowChoice } }) ?? "Vibe"
     }
 
     /// Such as "House +2".
@@ -198,15 +198,19 @@ private struct InstrumentChoice: View {
     }
 }
 
+private extension VibeScale {
+    var lowChoice: String { low ?? "Not \(high)" }
+}
+
 private struct VibeChoice: View {
     @Binding var chosen: [VibeScale: Bool]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(VibeScale.allCases, id: \.self) { scale in
-                Picker("\(scale.low) or \(scale.high.lowercased())", selection: $chosen[scale]) {
+                Picker("\(scale.lowChoice) or \(scale.high.lowercased())", selection: $chosen[scale]) {
                     Text("Any").tag(Bool?.none)
-                    Text(scale.low).tag(Bool?.some(false))
+                    Text(scale.lowChoice).tag(Bool?.some(false))
                     Text(scale.high).tag(Bool?.some(true))
                 }
                 .pickerStyle(.segmented).labelsHidden()
