@@ -32,16 +32,23 @@ public struct SongSections: Codable, Equatable, Sendable {
     var opening: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.first?.bpm : nil, key: keys.count > 1 ? keys.first?.key : nil) }
     var ending: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.last?.bpm : nil, key: keys.count > 1 ? keys.last?.key : nil) }
 
-    /// Counts tempos in half or double time if that is closer to the song's known BPM.
-    public func counted(like bpm: Double?) -> SongSections {
+    /// The tempo that most of the song has.
+    var main: Tempo? {
         let ends = tempos.dropFirst().map(\.start) + [duration]
-        guard let bpm, let main = zip(tempos, ends).max(by: { $0.1 - $0.0.start < $1.1 - $1.0.start })?.0.bpm else { return self }
-        let octave = pow(2, log2(bpm / main).rounded())
+        return zip(tempos, ends).max { $0.1 - $0.0.start < $1.1 - $1.0.start }?.0
+    }
+
+    /// Counts tempos the way the song's known BPM is: in half or double time, or by the beat where it was mistaken for
+    /// a dotted rhythm. A song that keeps its tempo has just that BPM.
+    public func counted(like bpm: Double?) -> SongSections {
+        guard let bpm, let main = main?.bpm else { return self }
+        let ratio = [1, TempoDetector.dotted, 1 / TempoDetector.dotted].first { TempoDetector.isSame(main * $0, bpm) } ?? 1
+        let factor = ratio * pow(2, log2(bpm / (main * ratio)).rounded())
         var result = self
         for i in tempos.indices {
-            result.tempos[i].bpm *= octave
-            result.tempos[i].slowest *= octave
-            result.tempos[i].fastest *= octave
+            result.tempos[i].bpm = tempos.count == 1 ? bpm : TempoDetector.rounded(tempos[i].bpm * factor)
+            result.tempos[i].slowest *= factor
+            result.tempos[i].fastest *= factor
         }
         return result
     }

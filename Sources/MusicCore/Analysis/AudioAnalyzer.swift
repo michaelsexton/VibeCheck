@@ -12,7 +12,7 @@ public struct AudioAnalysis: Sendable, Equatable {
 
 public enum AudioAnalyzer {
     /// Bump when the algorithm changes so stored results are recomputed.
-    public static let version = 3
+    public static let version = 4
     static let sampleRate = 22050.0
     /// The tempo comes from this much of the middle, which avoids sparse intros and fade-outs.
     private static let middle = 150.0
@@ -31,12 +31,13 @@ public enum AudioAnalyzer {
         guard samples.count > Int(sampleRate * 5) else { throw AnalysisError.tooShort }
         guard let whole = leveled(samples) else { return AudioAnalysis(bpm: nil, bpmConfidence: 0, key: nil, keyConfidence: 0) }
         let spare = max(0, samples.count - Int(middle * sampleRate))
-        let tempo = (spare == 0 ? whole : leveled(Array(samples[spare / 2..<samples.count - (spare - spare / 2)])))
-            .flatMap { TempoDetector.detect($0, sampleRate: sampleRate) }
         let notes = try KeyDetector.Notes(whole, sampleRate: sampleRate)
         let key = notes.flatMap { $0.scores(0..<$0.count) }.map(KeyDetector.result)
         try Task.checkCancellation()
-        let sections = SectionFinder.find(in: whole, notes: notes).counted(like: tempo?.bpm)
+        let found = SectionFinder.find(in: whole, notes: notes)
+        let tempo = (spare == 0 ? whole : leveled(Array(samples[spare / 2..<samples.count - (spare - spare / 2)])))
+            .flatMap { TempoDetector.detect($0, sampleRate: sampleRate, sections: found.main?.bpm) }
+        let sections = found.counted(like: tempo?.bpm)
         return AudioAnalysis(bpm: tempo?.bpm, bpmConfidence: tempo?.confidence ?? 0, key: key?.key, keyConfidence: key?.confidence ?? 0,
                              opening: sections.opening, ending: sections.ending)
     }

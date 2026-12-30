@@ -70,6 +70,11 @@ semitones: 89% of the tempo changes were found, usually within four seconds, and
 within eight. Untouched, about 7% of those songs were said to change key and one tempo ("Welcome to the Jungle",
 which does). It would rather miss a change than invent one, and sections under 16 seconds are left out.
 
+A song's BPM comes from its middle as a whole, and is checked against the graph, which judges 16 seconds at a time. They used to disagree in
+about one song in eight, mostly by 4:3, because rhythms that repeat every three quarters of a beat pass for the beat. Of 27 such songs
+with a tempo on AcousticBrainz, the one without the 4:3 was right for 24, so that is now used for both. In other cases the graph's is. On 450
+other songs this changed 8% of BPMs; of the 16 where AcousticBrainz agrees with only one, it was the new one for 12.
+
 ## Instruments
 
 The song page lists the instruments that stand out: vocals, guitar, piano, electric piano, organ, synth,

@@ -44,6 +44,16 @@ func detectsTempo(bpm: Double) throws {
     #expect(abs(both.tempos[1].start - 48) < SectionFinder.window / 2 && abs(both.keys[1].start - 48) < SectionFinder.window / 2)
     #expect(abs(both.duration - 96) < 0.1 && both.waveform.count == 300)
     #expect(both.counted(like: 61).tempos.map { $0.bpm.rounded() } == [60, 66] && both.counted(like: nil) == both)
+    // Counted by a dotted rhythm instead of the beat, and a tempo that has nothing to do with it.
+    var longer = both
+    longer.tempos[1].start = 60
+    #expect(longer.main?.bpm.rounded() == 120)
+    #expect(longer.counted(like: 90).tempos.map { $0.bpm.rounded() } == [90, 99] && longer.counted(like: 160).tempos.map { $0.bpm.rounded() } == [160, 176])
+    #expect(longer.counted(like: 101).tempos.map { $0.bpm.rounded() } == [120, 132])
+    // Judging the song in parts settles its tempo, unless that is the one that took a dotted rhythm for the beat.
+    let slowly = try #require(AudioAnalyzer.leveled(slow))
+    let settled = [nil, 120, 240, 160, 80, 90, 180].map { TempoDetector.detect(slowly, sampleRate: 22050, sections: $0)?.bpm.rounded() }
+    #expect(settled[..<5] == [120, 120, 120, 120, 120] && settled[5...].allSatisfy { $0 == 90 || $0 == 180 })
     #expect(try JSONDecoder().decode(SongSections.self, from: JSONEncoder().encode(both)) == both)
     let analysis = try AudioAnalyzer.analyze(samples: slow + fast)
     #expect(analysis.opening == both.opening && analysis.ending == both.ending)
@@ -51,6 +61,7 @@ func detectsTempo(bpm: Double) throws {
     #expect(both.opening?.bpm?.rounded() == 120 && both.ending?.bpm?.rounded() == 132)
     let steady = try SectionFinder.find(in: slow)
     #expect(steady.opening == nil && steady.ending == nil)
+    #expect(steady.counted(like: 90).tempos.map(\.bpm) == [90] && steady.counted(like: 121.3).tempos.map(\.bpm) == [121.3])
     #expect(steady.tempos.count == 1 && steady.keys.count == 1 && !steady.tempos[0].wanders)
     let silence = try SectionFinder.find(in: [Float](repeating: 0, count: 22050 * 60))
     #expect(silence.tempos.isEmpty && silence.keys.isEmpty && silence.waveform.allSatisfy { $0 == 0 })
