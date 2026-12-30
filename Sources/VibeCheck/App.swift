@@ -156,7 +156,8 @@ struct ContentView: View {
                     } else if section == .albums {
                         AlbumsView(filter: $albumFilter) { pages.append(.album($0)) }
                     } else if section == .artists {
-                        ArtistsView(selection: $artist, showSong: { pages.append(.song($0)) }, showElsewhere: { pages.append(.elsewhereArtist($0)) })
+                        ArtistsView(selection: $artist, showSong: { pages.append(.song($0)) }, showAlbum: { pages.append(.album($0)) },
+                                    showElsewhere: { pages.append(.elsewhereArtist($0)) })
                     } else if section == .genres {
                         GenresView(selection: $genre, showSong: { pages.append(.song($0)) }, showArtist: showArtist)
                     } else if case .vibe(let id) = section, let vibe = library.customVibes.first(where: { $0.id == id }) {

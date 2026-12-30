@@ -896,6 +896,23 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(albums[4].title == "Tagged" && albums[4].isCompilation && albums[4].duration == 120)
 }
 
+@Test func albumsByArtist() async {
+    func song(_ path: String, _ artist: String, _ album: String?, by albumArtist: String? = nil, year: Int? = nil) -> Track {
+        Track(path: path, fileSize: 0, modified: .distantPast, title: path, artist: artist, albumArtist: albumArtist,
+              album: album, year: year, duration: 60)
+    }
+    let songs = [
+        song("/1", "Air", "Talkie Walkie", year: 2004), song("/2", "Air feat. Beth Hirsch", "Moon Safari", by: "AIR", year: 1998),
+        // On others' albums: a compilation and a DJ's mix.
+        song("/3", "Air", "Tagged", by: "Various Artists", year: 1990), song("/4", "Air", "A Mix", by: "A DJ", year: 1990),
+        song("/5", "Queen", "Jazz", year: 1978), song("/6", "ABBA", nil),
+    ]
+    let albums = await LibraryGroups(Dictionary(uniqueKeysWithValues: songs.map { ($0.path, $0) })).albumsByArtist
+    #expect(albums["air"]?.map(\.title) == ["Moon Safari", "Talkie Walkie", "A Mix", "Tagged"])
+    #expect(albums[ArtistName.normalize("A DJ")]?.map(\.title) == ["A Mix"])
+    #expect(albums["queen"]?.map(\.title) == ["Jazz"] && albums["abba"] == nil)
+}
+
 @Test func artColors() throws {
     /// Vertical stripes with these widths.
     func cover(_ stripes: [(RGB, Int)]) -> CGImage {

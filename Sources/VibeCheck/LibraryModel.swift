@@ -515,6 +515,9 @@ final class LibraryModel {
         if uncheckedCount != unchecked { uncheckedCount = unchecked }
     }
 
+    /// The artist's own albums, then others with songs by them.
+    func albums(byArtistID id: String) -> [Album] { groups.albumsByArtist[id] ?? [] }
+
     func tracks(byArtistID id: String) -> [Track] {
         (groups.byArtist[id] ?? []).compactMap { tracks[$0] }
             .sorted { ($0.album ?? "", $0.trackNumber ?? 0, $0.title) < ($1.album ?? "", $1.trackNumber ?? 0, $1.title) }

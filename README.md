@@ -150,6 +150,8 @@ Songs are grouped by album and album artist, with covers read from the files' ta
 artist is missing, three or more artists on one album in the same folder count as a compilation.
 Songs without an album tag appear only under Songs and Artists.
 
+An artist's page shows their albums, oldest first, then compilations and other artists' albums they have songs on.
+
 ## Filters
 
 The strip above the Songs table filters by BPM range, key, genre, instruments and vibe, all at once and together with the

@@ -31,14 +31,16 @@ struct AlbumsView: View {
     }
 }
 
-private struct AlbumTile: View {
+struct AlbumTile: View {
     let album: Album
+    /// Shown under the title instead of the artist.
+    var caption: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Cover(source: ArtSource(album.tracks)).padding(.bottom, 4)
             Text(album.title).fontWeight(.medium).lineLimit(1)
-            Text(album.artist).foregroundStyle(.secondary).lineLimit(1)
+            Text(caption ?? album.artist).foregroundStyle(.secondary).lineLimit(1)
         }
         .contentShape(Rectangle())
         .help("\(album.title)\n\(album.artist)")

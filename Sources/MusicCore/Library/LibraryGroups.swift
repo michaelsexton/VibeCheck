@@ -23,6 +23,8 @@ public struct LibraryGroups: Sendable {
     public private(set) var genres: [GenreEntry] = []
     /// Songs by `ArtistName.normalize` of the artist they're filed under, in path order.
     public private(set) var byArtist: [String: [Track.ID]] = [:]
+    /// Albums by `ArtistName.normalize` of each artist on them: the artist's own by year, then others' with songs by them.
+    public private(set) var albumsByArtist: [String: [Album]] = [:]
     /// Songs by `SongName.key`, in path order.
     public private(set) var bySong: [String: [Track.ID]] = [:]
 
@@ -59,7 +61,26 @@ public struct LibraryGroups: Sendable {
         genres = Self.genres(groups)
         byArtist = groups.mapValues { $0.map(\.id).sorted() }
         self.albums = await albums
+        albumsByArtist = Self.byArtist(self.albums)
         self.bySong = await bySong
+    }
+
+    private static func byArtist(_ albums: [Album]) -> [String: [Album]] {
+        var keys: [String: String] = [:]
+        func key(_ name: String) -> String {
+            if let known = keys[name] { return known }
+            let result = ArtistName.normalize(ArtistName.withoutGuests(name))
+            keys[name] = result
+            return result
+        }
+        var own: [String: [Album]] = [:], others: [String: [Album]] = [:]
+        for album in albums {
+            let owner = album.isCompilation ? nil : key(album.artist)
+            if let owner { own[owner, default: []].append(album) }
+            for artist in Set(album.tracks.map { key($0.artist) }) where artist != owner { others[artist, default: []].append(album) }
+        }
+        // Sorted again because one artist's albums can spell the name differently, which would come before the year.
+        return own.mapValues { $0.sorted { ($0.year ?? .max, $0.title) < ($1.year ?? .max, $1.title) } }.merging(others) { $0 + $1 }
     }
 
     private static func genres(_ artists: [String: [Track]]) -> [GenreEntry] {

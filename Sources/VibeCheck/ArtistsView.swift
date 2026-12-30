@@ -5,6 +5,7 @@ struct ArtistsView: View {
     @Environment(LibraryModel.self) private var library
     @Binding var selection: ArtistEntry.ID?
     let showSong: (Track.ID) -> Void
+    let showAlbum: (Album.ID) -> Void
     let showElsewhere: (SimilarArtist) -> Void
     @State private var filter = ""
 
@@ -18,7 +19,8 @@ struct ArtistsView: View {
             .frame(minWidth: 180, idealWidth: 220, maxWidth: 320)
             Group {
                 if let artist = library.artists.first(where: { $0.id == selection }) {
-                    ArtistDetail(artist: artist, select: { selection = $0 }, showSong: showSong, showElsewhere: showElsewhere).id(artist.id)
+                    ArtistDetail(artist: artist, select: { selection = $0 }, showSong: showSong, showAlbum: showAlbum,
+                                 showElsewhere: showElsewhere).id(artist.id)
                 } else {
                     ContentUnavailableView("Choose an Artist", systemImage: "music.mic",
                                            description: Text("See similar artists and which ones you already have."))
@@ -38,6 +40,7 @@ private struct ArtistDetail: View {
     let artist: ArtistEntry
     let select: (ArtistEntry.ID) -> Void
     let showSong: (Track.ID) -> Void
+    let showAlbum: (Album.ID) -> Void
     let showElsewhere: (SimilarArtist) -> Void
 
     @State private var report: SimilarityReport?
@@ -56,6 +59,7 @@ private struct ArtistDetail: View {
                     OwnershipTag(isOwned: true).padding(.top, 4)
                     VibeCheckButton(subject: .artist, songs: library.tracks(byArtistID: artist.id).map(\.id)).padding(.top, 4)
                 }
+                albums
                 similar
                 if let relations = report?.relations, !relations.isEmpty { connections(relations) }
                 songs
@@ -72,6 +76,24 @@ private struct ArtistDetail: View {
                                                   lastFM: accounts.credentials.lastFM, refresh: attempt > 0)
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    @ViewBuilder private var albums: some View {
+        let albums = library.albums(byArtistID: artist.id)
+        if !albums.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Albums").font(.title2.bold())
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 160), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
+                    ForEach(albums) { album in
+                        let isOwn = !album.isCompilation && ArtistName.normalize(album.artist) == artist.id
+                        Button { showAlbum(album.id) } label: {
+                            AlbumTile(album: album, caption: isOwn ? album.year.map(String.init) ?? "" : nil)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
     }
 
