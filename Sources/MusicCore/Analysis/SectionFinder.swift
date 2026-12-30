@@ -49,6 +49,7 @@ public struct SongSections: Codable, Equatable, Sendable {
             result.tempos[i].slowest *= factor
             result.tempos[i].fastest *= factor
         }
+        if tempos.count == 1 { result.tempos[0].bpm = bpm }
         return result
     }
 }

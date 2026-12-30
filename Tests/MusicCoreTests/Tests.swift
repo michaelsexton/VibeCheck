@@ -26,6 +26,20 @@ func detectsTempo(bpm: Double) throws {
     #expect(abs((result.bpm ?? 0) - bpm) < 0.5)
 }
 
+/// Two even hits a beat also line up with every third of them, which is two thirds of the tempo.
+@Test func isNotFooledByTwoThirdsOfTheTempo() throws {
+    srand48(1)
+    let rate = AudioAnalyzer.sampleRate, half = rate * 30 / 156
+    var samples = [Float](repeating: 0, count: Int(rate * 40))
+    for hit in 0..<Int(Double(samples.count) / half) {
+        for i in 0..<1500 where Int(Double(hit) * half) + i < samples.count {
+            samples[Int(Double(hit) * half) + i] = Float(drand48() * 2 - 1) * exp(-Float(i) / 300) * (hit % 2 == 0 ? 0.8 : 0.15)
+        }
+    }
+    let bpm = try #require(try AudioAnalyzer.analyze(samples: samples).bpm)
+    #expect(abs(bpm - 156) < 0.5)
+}
+
 @Test func detectsKey() throws {
     // I–IV–V in D major, and i–iv–v in A minor.
     let major = try AudioAnalyzer.analyze(samples: song(bpm: 120, chords: [[62, 66, 69], [67, 71, 74], [69, 73, 76], [62, 66, 69]]))
@@ -54,6 +68,7 @@ func detectsTempo(bpm: Double) throws {
     let slowly = try #require(AudioAnalyzer.leveled(slow))
     let settled = [nil, 120, 240, 160, 80, 90, 180].map { TempoDetector.detect(slowly, sampleRate: 22050, sections: $0)?.bpm.rounded() }
     #expect(settled[..<5] == [120, 120, 120, 120, 120] && settled[5...].allSatisfy { $0 == 90 || $0 == 180 })
+
     #expect(try JSONDecoder().decode(SongSections.self, from: JSONEncoder().encode(both)) == both)
     let analysis = try AudioAnalyzer.analyze(samples: slow + fast)
     #expect(analysis.opening == both.opening && analysis.ending == both.ending)

@@ -190,6 +190,9 @@ The benchmark layers GarageBand's labelled Apple Loops into mixes. On the held-o
 BPM exact 91% (100% allowing half/double time); key exact 81%, exact or mix-compatible 88%.
 Loops repeat perfectly, so expect lower BPM accuracy on live recordings.
 
+The tempo is the one whose beats, and groups of two, four and eight of them, repeat most strongly, leaning toward 112 BPM
+to choose between half and double time. A tempo a third or a quarter away wins if it fits at least 10% better.
+
 The key comes from two small convolutional networks (`KeyNetwork`, 45,000 weights each) that look at a spectrum
 with three bands to the semitone and score every key with the same weights. They were trained in PyTorch on random
 mixes of the other half's loops (55%) and 500 generated chord progressions (45%), all transposed at random, with

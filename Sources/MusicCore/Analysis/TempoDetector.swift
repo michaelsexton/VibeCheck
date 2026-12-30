@@ -12,11 +12,12 @@ enum TempoDetector {
         let fps = sampleRate / Double(hop)
         guard let rhythm = Rhythm(onsetEnvelope(samples, sampleRate: sampleRate), fps: fps) else { return nil }
         var best = (bpm: 0.0, score: -Double.infinity)
-        for bpm in stride(from: 55.0, through: 210.0, by: 0.25) {
+        for bpm in stride(from: slowest, through: fastest, by: 0.25) {
             let score = rhythm.score(bpm)
             if score > best.score { best = (bpm, score) }
         }
         guard best.score > 0 else { return nil }
+
         var exact = rhythm.refine(best.bpm)
         if let sections, !isSame(sections, exact), !isSame(sections, exact * dotted) {
             exact = [0.25, 0.5, 1, 2, 4].map { sections * $0 }.filter { (55...210).contains($0) }.max { rhythm.score($0) < rhythm.score($1) } ?? exact
@@ -32,6 +33,7 @@ enum TempoDetector {
     static func isSame(_ a: Double, _ b: Double) -> Bool {
         let octaves = log2(a / b)
         return abs(octaves - octaves.rounded()) < 0.0145
+
     }
 
     /// Most produced music sits on a whole-number tempo.
@@ -69,7 +71,7 @@ enum TempoDetector {
         /// that syncopated drums otherwise cause. The prior resolves half/double-time ambiguity
         /// toward the tempo people tend to tap.
         func score(_ bpm: Double) -> Double {
-            let octaves = log2(bpm / 110)
+            let octaves = log2(bpm / 112)
             return comb(bpm) * exp(-0.5 * pow(octaves / 0.75, 2))
         }
 
