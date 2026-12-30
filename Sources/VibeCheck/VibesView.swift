@@ -27,8 +27,9 @@ struct VibeDetail: View {
                 Spacer()
                 Toggle("VibeMix", isOn: Binding(get: { isMix }, set: { library.setMix($0, for: vibe.id) })).toggleStyle(.switch)
                     .help("Picks songs that lead into the first example, from each to the next and on from the last, by tempo, key, vibe and genre")
+                if library.packaging.contains(vibe.id) { ProgressView().controlSize(.small).help("Making the package…").accessibilityLabel("Making the package") }
                 ExportVibeMenu(vibe: vibe, library: library).fixedSize()
-                    .help(isMix ? "Saves the example songs as a playlist, with the songs that lead from one to the next in between" : "Saves the example songs and the ones like them as a playlist")
+                    .help("Saves the example songs as a playlist, or as a zip with their files")
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
@@ -139,9 +140,10 @@ struct VibeDetail: View {
                 caption("Before \(place(first, at: first.opening))", mix.previous.isEmpty ? "Nothing in your library leads into this" : nil)
                 ForEach(mix.previous) { mixedRow($0, beside: first) }
             }
-            ForEach(mix.gaps) { gap in
+            // Those that already mix need nothing.
+            ForEach(mix.gaps.filter { $0.steps?.isEmpty != true }) { gap in
                 caption("From \(place(gap.from, at: gap.from.ending)) to \(place(gap.to, at: gap.to.opening))",
-                        gap.steps.map { $0.isEmpty ? "These already mix" : nil } ?? "Nothing in your library fills this gap")
+                        gap.steps == nil ? "Nothing in your library fills this gap" : nil)
                 ForEach(Array((gap.steps ?? []).enumerated()), id: \.element.id) { i, step in
                     mixedRow(step, beside: i == 0 ? gap.from : gap.steps![i - 1].track)
                 }
@@ -239,9 +241,9 @@ struct ExportVibeMenu: View {
     let library: LibraryModel
 
     var body: some View {
-        Menu("Export to Playlist") {
-            Button("rekordbox and Other DJ Apps (M3U8)…") { library.export(vibe, as: .m3u8) }
-            Button("rekordbox xml Library, With BPM and Key…") { library.export(vibe, as: .rekordbox) }
+        Menu("Export") {
+            Button("Export Vibe to Playlist…") { library.export(vibe, as: .playlist) }
+            Button("Export Vibe as a Package…") { library.export(vibe, as: .package) }.disabled(library.packaging.contains(vibe.id))
         }
         .disabled(!vibe.examples.contains { library.track($0) != nil })
     }

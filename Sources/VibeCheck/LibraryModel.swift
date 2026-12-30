@@ -637,29 +637,34 @@ final class LibraryModel {
 
     func setMix(_ isMix: Bool, for id: CustomVibe.ID) { changeVibe(id) { $0.isMix = isMix } }
 
-    /// Asks where to save a playlist of a vibe's songs: its VibeMix if that's on, or else its examples, then those like them.
-    func export(_ vibe: CustomVibe, as format: Playlist.Format) {
-        let panel = NSSavePanel()
-        panel.title = "Export to Playlist"
+    enum VibeExport { case playlist, package }
+    /// Vibes whose package is being made.
+    private(set) var packaging: Set<CustomVibe.ID> = []
+
+    /// Asks where to save a vibe's example songs, as a playlist or together with their files.
+    func export(_ vibe: CustomVibe, as kind: VibeExport) {
+        let panel = NSSavePanel(), isPackage = kind == .package
+        panel.title = isPackage ? "Export Vibe as a Package" : "Export Vibe to Playlist"
         panel.prompt = "Export"
         // Slashes and colons would be taken for folders.
-        panel.nameFieldStringValue = vibe.name.replacingOccurrences(of: "[/:]", with: "-", options: .regularExpression) + "." + format.fileExtension
-        panel.allowedContentTypes = [UTType(filenameExtension: format.fileExtension)].compactMap { $0 }
+        panel.nameFieldStringValue = vibe.name.replacingOccurrences(of: "[/:]", with: "-", options: .regularExpression) + (isPackage ? ".zip" : ".m3u")
+        panel.allowedContentTypes = [isPackage ? .zip : .m3uPlaylist]
         panel.canCreateDirectories = true
-        panel.message = switch format {
-        case .rekordbox: "This can’t be opened with File > Import. In rekordbox’s Preferences, choose this file under Advanced > Database > rekordbox xml, and turn on rekordbox xml under View > Layout."
-        case .m3u8: "In rekordbox, choose File > Import > Import Playlist and pick this file. It finds the BPM and key itself."
-        }
+        panel.message = isPackage ? "Saves a zip with copies of the example songs and a playlist of them, to use on another computer."
+            : "The playlist points to the example songs where they are on this Mac. In rekordbox, choose File > Import > Import Playlist."
         Task {
             guard await panel.begin() == .OK, let url = panel.url else { return }
-            var songs: [Track]
-            if vibe.isMix == true {
-                songs = await mix(for: vibe, halfAndDouble: UserDefaults.standard.bool(forKey: "mixHalfAndDouble")).songs
-            } else {
-                songs = await vibe.examples.compactMap { tracks[$0] } + matches(for: vibe)
-            }
-            do { try Playlist(name: vibe.name, songs: songs).data(as: format, preferTags: preferTags).write(to: url, options: .atomic) }
-            catch { errorMessage = error.localizedDescription }
+            let playlist = Playlist(name: vibe.name, songs: vibe.examples.compactMap { tracks[$0] })
+            do {
+                guard isPackage else { return try playlist.m3u.write(to: url, options: .atomic) }
+                packaging.insert(vibe.id)
+                defer { packaging.remove(vibe.id) }
+                let missing = try await Task.detached(priority: .userInitiated) { try playlist.writePackage(to: url) }.value
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                if !missing.isEmpty {
+                    errorMessage = "The package was saved without \(missing.map(\.title).formatted(.list(type: .and))), because the \(missing.count == 1 ? "file" : "files") couldn’t be read."
+                }
+            } catch { errorMessage = error.localizedDescription }
         }
     }
 

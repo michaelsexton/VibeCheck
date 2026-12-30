@@ -127,6 +127,11 @@ protocol Locking: Sendable {
     func withLock<R: Sendable>(_ body: @Sendable (inout State) throws -> R) rethrows -> R
 }
 
+protocol Zipping {
+    /// Writes a zip of what's in a folder, without compressing it. Links in the folder become the files they lead to.
+    static func zip(contentsOf folder: URL, to url: URL) throws
+}
+
 protocol DriveFinding {
     /// The name of the drive that a file should be on, if that drive isn't connected.
     static func missingDrive(for url: URL) -> String?
