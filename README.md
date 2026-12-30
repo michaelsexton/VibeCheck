@@ -101,7 +101,8 @@ and synthpop, related to shoegaze, and far from death metal. It copes with diffe
 song without a useful genre tag gets the one the artist's other songs most often have. "Related genres only" hides the rest.
 
 "Vibe Check this Song" (or Album, or Artist) on a page finds the BPM, key, instruments and vibe right away, again if that has
-been done before, without waiting for the Mac to be idle or plugged in.
+been done before, without waiting for the Mac to be idle or plugged in. If a song can't be fully checked, a message says which one, what
+is missing and why: for instance that it's silent, that its file is damaged or that its drive isn't connected.
 
 Under My Vibes you can name a vibe and give it example songs; the app lists the songs closest to what
 the examples share. Adding good matches as examples sharpens it.

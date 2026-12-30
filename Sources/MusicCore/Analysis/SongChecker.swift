@@ -9,8 +9,10 @@ public struct SongChecker: Sendable {
         fileprivate(set) var analysis: Result<AudioAnalysis, any Error>?
         fileprivate(set) var instruments: Result<[Instrument], any Error>?
         fileprivate(set) var heard: Result<[Float], any Error>?
-        /// Whether every job worked.
-        public fileprivate(set) var isComplete = true
+        /// The jobs that didn't work, and why the first of them didn't.
+        public fileprivate(set) var failed: Set<Job> = []
+        public fileprivate(set) var reason: String?
+        public var isComplete: Bool { failed.isEmpty }
 
         public var vibe: [Float]? { try? heard?.get() }
 
@@ -36,13 +38,14 @@ public struct SongChecker: Sendable {
         var findings = await Findings(analysis: analysis, instruments: instruments, heard: heard)
         // Stopping early is not a verdict on the file.
         try Task.checkCancellation()
-        let failed = (Self.failed(findings.analysis), Self.failed(findings.instruments), Self.failed(findings.heard))
-        findings.isComplete = !failed.0 && !failed.1 && !failed.2
+        let errors = [(Job.analysis, Self.error(findings.analysis)), (.instruments, Self.error(findings.instruments)), (.vibe, Self.error(findings.heard))]
+        findings.failed = Set(errors.filter { $0.1 != nil }.map(\.0))
+        findings.reason = errors.lazy.compactMap(\.1).first.map { CheckReport.reason(for: $0, at: url) }
         // Nor is its drive not being connected.
         if !findings.isComplete, !FileManager.default.isReadableFile(atPath: url.path) {
-            if failed.0 { findings.analysis = nil }
-            if failed.1 { findings.instruments = nil }
-            if failed.2 { findings.heard = nil }
+            if findings.failed.contains(.analysis) { findings.analysis = nil }
+            if findings.failed.contains(.instruments) { findings.instruments = nil }
+            if findings.failed.contains(.vibe) { findings.heard = nil }
         }
         return findings
     }
@@ -52,7 +55,7 @@ public struct SongChecker: Sendable {
         do { return .success(try await work()) } catch { return .failure(error) }
     }
 
-    private static func failed<T>(_ result: Result<T, any Error>?) -> Bool {
-        if case .failure = result { true } else { false }
+    private static func error<T>(_ result: Result<T, any Error>?) -> (any Error)? {
+        if case .failure(let error) = result { error } else { nil }
     }
 }

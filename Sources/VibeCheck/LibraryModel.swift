@@ -25,6 +25,8 @@ final class LibraryModel {
     private(set) var progressName = ""
     private(set) var unreadableFolders: [String] = []
     var errorMessage: String?
+    /// Songs the last vibe check couldn't work out, for an alert.
+    var checkReport: CheckReport?
 
     var searchText = "" { didSet { if searchText != oldValue { listRefresher.now() } } }
     var sortOrder: [TrackComparator] = [TrackComparator(.artist)] { didSet { listRefresher.now() } }
@@ -339,22 +341,21 @@ final class LibraryModel {
             }
             do {
                 let (checker, problem) = await checker()
-                var failed = 0
+                var report = CheckReport()
                 // More may be asked for just as the last one finishes.
-                repeat { failed += try await checkNow(checker, store) } while !vibeCheckQueue.isEmpty
+                repeat { report.failures += try await checkNow(checker, store) } while !vibeCheckQueue.isEmpty
                 if let problem {
                     errorMessage = problem.localizedDescription
-                } else if failed > 0 {
-                    errorMessage = (failed == 1 ? "One song couldn’t be fully checked. Its file" : "\(failed.formatted()) songs couldn’t be fully checked. Their files")
-                        + " may be damaged, too short or on a drive that isn’t connected."
+                } else if !report.failures.isEmpty {
+                    checkReport = report
                 }
             } catch { errorMessage = error.localizedDescription }
         }
     }
 
-    /// Works through the queue, which may grow meanwhile, and returns how many songs couldn't be fully checked.
-    private func checkNow(_ checker: SongChecker, _ store: LibraryStore) async throws -> Int {
-        var failed = 0
+    /// Works through the queue, which may grow meanwhile, and returns the songs that couldn't be fully checked.
+    private func checkNow(_ checker: SongChecker, _ store: LibraryStore) async throws -> [CheckReport.Failure] {
+        var failed: [CheckReport.Failure] = []
         try await withThrowingTaskGroup(of: (Track.ID, SongChecker.Findings).self) { group in
             var running = 0
             while true {
@@ -365,8 +366,8 @@ final class LibraryModel {
                 }
                 guard let (id, findings) = try await group.next() else { break }
                 running -= 1
-                if !findings.isComplete { failed += 1 }
                 if var track = tracks[id] {
+                    if let reason = findings.reason { failed.append(.init(song: track, reason: reason, missing: findings.failed)) }
                     findings.apply(to: &track)
                     tracks[id] = track
                     // What was heard before is kept if the file can't be read now.

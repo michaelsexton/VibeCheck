@@ -215,6 +215,17 @@ struct ContentView: View {
         .alert("Something went wrong", isPresented: Binding(
             get: { library.errorMessage != nil }, set: { if !$0 { library.errorMessage = nil } }
         )) {} message: { Text(library.errorMessage ?? "") }
+        .alert(library.checkReport?.title ?? "", isPresented: Binding(
+            get: { library.checkReport != nil }, set: { if !$0 { library.checkReport = nil } }
+        ), presenting: library.checkReport) { report in
+            Button("OK", role: .cancel) {}
+            if let song = report.onlySong {
+                Button("Show Song") { if pages.last != .song(song.id) { pages.append(.song(song.id)) } }
+                if FileManager.default.fileExists(atPath: song.path) {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([song.url]) }
+                }
+            }
+        } message: { Text($0.message) }
     }
 
     private func showArtist(_ id: ArtistEntry.ID) {

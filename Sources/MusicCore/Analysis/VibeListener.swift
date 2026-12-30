@@ -23,9 +23,11 @@ public final class VibeListener: Sendable {
 
     /// The average over eight ten-second excerpts, so one unusual passage doesn't decide it.
     public func listen(to url: URL) async throws -> [Float] {
-        let excerpts = try await AudioDecoder.decodeExcerpts(url: url, sampleRate: Self.sampleRate, count: 8, seconds: 10)
-            .filter { $0.contains { abs($0) > 1e-3 } }
-        guard !excerpts.isEmpty else { throw AnalysisError.tooShort }
+        let all = try await AudioDecoder.decodeExcerpts(url: url, sampleRate: Self.sampleRate, count: 8, seconds: 10)
+            .filter { !$0.isEmpty }
+        guard !all.isEmpty else { throw AnalysisError.tooShort }
+        let excerpts = all.filter { $0.contains { abs($0) > 1e-3 } }
+        guard !excerpts.isEmpty else { throw AnalysisError.silent }
         var sum = [Float](repeating: 0, count: Self.size)
         for excerpt in excerpts {
             try Task.checkCancellation()

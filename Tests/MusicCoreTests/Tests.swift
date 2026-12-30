@@ -431,12 +431,33 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let damaged = try await checker.check(url, Set(SongChecker.Job.allCases))
     damaged.apply(to: &song)
     #expect(!damaged.isComplete && !song.needsAnalysis && !song.needsInstruments && song.needsVibe && song.analysisError != nil)
+    #expect(damaged.failed == [.analysis, .instruments] && damaged.reason?.hasPrefix("The file may be damaged") == true)
     // A file that is out of reach is tried again.
     try FileManager.default.removeItem(at: url)
     var missing = track(url.path, bpm: nil, key: nil)
     let nothing = try await checker.check(url, Set(SongChecker.Job.allCases))
     nothing.apply(to: &missing)
     #expect(!nothing.isComplete && missing.needsAnalysis && missing.needsInstruments && missing.needsVibe)
+    #expect(nothing.reason == "The file has been moved, renamed or deleted")
+    let away = try await checker.check(URL(fileURLWithPath: "/Volumes/No Such Drive/a.mp3"), [.analysis])
+    #expect(away.reason == "The drive “No Such Drive” isn’t connected" && away.failed == [.analysis])
+}
+
+@Test func checkReports() {
+    func song(_ title: String) -> Track {
+        var song = track(title, bpm: nil, key: nil)
+        (song.title, song.artist, song.album) = (title, "Artist", "Album")
+        return song
+    }
+    var report = CheckReport()
+    report.failures = [.init(song: song("Quiet"), reason: "The song is silent", missing: [.vibe])]
+    #expect(report.title == "“Quiet” couldn’t be fully checked" && report.onlySong?.title == "Quiet")
+    #expect(report.message == "The song is silent, so its vibe couldn’t be found. Everything else was checked.\n\nArtist – Album")
+    // Several are grouped by reason, most first, without listing them all.
+    report.failures += (1...7).map { .init(song: song("Song \($0)"), reason: "The drive “media” isn’t connected", missing: Set(SongChecker.Job.allCases)) }
+    #expect(report.title == "8 songs couldn’t be fully checked" && report.onlySong == nil)
+    #expect(report.message == "The drive “media” isn’t connected (no BPM, key, instruments, or vibe):\n" + (1...5).map { "“Song \($0)” by Artist\n" }.joined()
+        + "and 2 more\n\nThe song is silent (no vibe):\n“Quiet” by Artist")
 }
 
 @Test func idleQueue() {
