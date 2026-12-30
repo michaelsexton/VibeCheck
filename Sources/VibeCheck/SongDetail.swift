@@ -31,9 +31,7 @@ struct SongDetail: View {
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        SongMap(track: track, preferTags: library.preferTags)
                         vibe(track)
-                        instruments(track)
                         mixing(track)
                         similarHere(track)
                         similarElsewhere
@@ -118,31 +116,27 @@ struct SongDetail: View {
                 VibeCheckButton(subject: .song, songs: [track.id])
                 AddToVibeMenu(songs: [track.id], library: library).fixedSize()
             }
-            if let summary = library.vibes.summary(of: id, genre: track.bestGenre) {
-                Text(summary).foregroundStyle(.secondary).textSelection(.enabled).help("Compared with the rest of your library")
-            } else if library.vibes.contains(id) {
-                Text("This compares songs with each other, so it needs at least \(VibeIndex.minimumSongs) that have been heard.").foregroundStyle(.secondary)
-            } else {
-                Text(!library.canHearVibes ? "This copy of the app was built without the model that hears vibes."
-                     : track.needsVibe ? "Waiting for this song to be heard, which happens while your Mac is plugged in and idle, or now if you vibe check it."
-                     : "This song’s vibe couldn’t be worked out.").foregroundStyle(.secondary)
-            }
+            SongMap(track: track, preferTags: library.preferTags, vibe: vibeSentence(track), instruments: instrumentsSentence(track))
         }
     }
 
-    private func instruments(_ track: Track) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            heading("Instruments")
-            if let found = track.instruments {
-                let names = found.map(\.name).formatted(.list(type: .and, width: .narrow))
-                Text(found.isEmpty ? "None that stand out." : names.prefix(1).uppercased() + names.dropFirst())
-                    .foregroundStyle(.secondary).textSelection(.enabled)
-                    .help("Recognized from the sound. Synths and samples can pass for real instruments, and quiet ones can be missed.")
-            } else {
-                Text(track.needsInstruments ? "Waiting for this song to be listened to, which happens while your Mac is plugged in and idle, or now if you vibe check it."
-                     : "This song’s instruments couldn’t be worked out.").foregroundStyle(.secondary)
-            }
+    private func vibeSentence(_ track: Track) -> String {
+        if let summary = library.vibes.summary(of: id, genre: track.bestGenre) { return summary + "." }
+        if library.vibes.contains(id) {
+            return "Vibes compare songs with each other, so they need at least \(VibeIndex.minimumSongs) that have been heard."
         }
+        if !library.canHearVibes { return "This copy of the app was built without the model that hears vibes." }
+        return track.needsVibe ? "Waiting for this song to be heard, which happens while your Mac is plugged in and idle, or now if you vibe check it."
+            : "This song’s vibe couldn’t be worked out."
+    }
+
+    /// Nil while the vibe's sentence already says that the song is waiting to be heard.
+    private func instrumentsSentence(_ track: Track) -> String? {
+        if let found = track.instruments {
+            return found.isEmpty ? "No instruments stand out." : "Main instruments identified include \(found.map(\.name).formatted(.list(type: .and)))."
+        }
+        guard track.needsInstruments else { return "This song’s instruments couldn’t be worked out." }
+        return library.canHearVibes && track.needsVibe && !library.vibes.contains(id) ? nil : "Its instruments are found while your Mac is plugged in and idle, or now if you vibe check it."
     }
 
     private func mixing(_ track: Track) -> some View {

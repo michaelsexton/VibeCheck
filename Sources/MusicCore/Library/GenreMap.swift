@@ -214,6 +214,11 @@ public enum GenreMap {
         return entry.neighbours.union(members).sorted()
     }
 
+    /// Whether a genre is a kind of electronic music.
+    static func isElectronic(_ genre: String) -> Bool {
+        ["electronic", "dance"].contains(genre) || parsed.genres[genre]?.parents.contains("electronic") == true
+    }
+
     static func isBroad(_ genre: String) -> Bool { parsed.genres[genre]?.parents.contains(broad) == true }
 
     /// Nil if either list is empty. Songs with several genres are as close as those are on average,

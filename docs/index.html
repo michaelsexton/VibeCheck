@@ -67,7 +67,7 @@ nav .logo{display:flex;align-items:center;gap:8px;margin-right:auto;font:800 21p
 
 /* Vibe scales */
 .vibes{background:var(--lilac)}
-.scale{display:grid;grid-template-columns:82px minmax(0,1fr) 82px;gap:14px;align-items:center;padding:11px 0;font-weight:600}
+.scale{display:grid;grid-template-columns:7em minmax(0,1fr) 5em;gap:14px;align-items:center;padding:11px 0;font-weight:600}
 .scale span:last-child{text-align:right}
 .track{height:12px;border-radius:6px;background:#fff8;position:relative}
 .track i{position:absolute;top:50%;width:26px;height:26px;margin:-13px;border-radius:50%;background:var(--hot);border:4px solid #fff}
@@ -160,7 +160,7 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
 <section class="band vibes" id="vibes"><div class="in two">
   <div>
     <h2>Describe how a song feels</h2>
-    <p>Every song gets a place on seven scales, relative to the rest of your library. VibeCheck puts the ones that stand out into words, such as “Dark, calm, dreamy trip hop”.</p>
+    <p>Every song gets a place on seven scales, relative to the rest of your library. VibeCheck puts the ones that stand out into words, such as “Dark, dreamy trip hop”.</p>
     <p>Name a vibe of your own, give it a few example songs, and the app finds more like them. You can also filter your songs by vibe, tempo, key, genre and instruments, all at once.</p>
   </div>
   <div>
@@ -237,7 +237,7 @@ open build/VibeCheck.app</code></pre>
   choose('10A');
 
   $('scales').innerHTML = [['Bright','Dark',84],['Calm','Intense',18],['Punchy','Dreamy',88],['Relaxed','Tense',42],
-    ['Sad','Hyped',35],['Electronic','Live',30],['','Groovy',57]]
+    ['Introspective','Hyped',35],['Electronic','Live',30],['','Groovy',57]]
     .map(([a, b, at]) => `<div class="scale"><span>${a}</span><div class="track"><i style="left:${at}%"></i></div><span>${b}</span></div>`).join('');
 
   $('steps').innerHTML = [[90,'1B'],[93,'12B'],[96,'11B'],[100,'10B'],[103,'9B'],[106,'8B'],[110,'8A']]

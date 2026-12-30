@@ -94,7 +94,7 @@ left out because synth bass is mistaken for it, and drums because nearly every s
 
 ## Vibe
 
-Each song is placed on seven scales: bright to dark, calm to intense, punchy to dreamy, relaxed to tense, sad to
+Each song is placed on seven scales: bright to dark, calm to intense, punchy to dreamy, relaxed to tense, introspective to
 hyped, electronic to live (played by a band, not a concert recording), and how groovy it is, which has no opposite. Places
 are relative to your library, so they shift as it grows, and need at least 20 songs. The Vibe filter
 in Songs uses them; a song counts as dark, say, if it is in the darkest third.
@@ -108,9 +108,10 @@ The scales are pairs of descriptions in that script, chosen by checking 22,000 s
 others, such as warm to cold, gave different results depending on the wording. A short listening test favored them only slightly,
 so take the words as a good guess. `--only-scales` changes them without listening to any song again.
 
-The song page describes a song in words, with its genre ("Dark, calm, dreamy trip hop"), using the four that stand out most, and Mixes well
+The song page describes a song in words, with its genre ("Dark, dreamy trip hop"), using the two that stand out most. Words that say much the same, such as intense and tense, aren't
+used together, "menacing" stands for dark and intense, and electronic genres aren't also called electronic or live. Mixes well
 says how each match compares: "Darker, calmer" where they are at least a third of the
-library apart on a scale, naming the three biggest differences, or "Same vibe" if they are on at most one of the seven. Matches closest in vibe and genre come first, and equally close ones go by tempo and key.
+library apart on a scale, naming the two biggest differences, or "Same vibe" if they are on at most one of the seven. Matches closest in vibe and genre come first, and equally close ones go by tempo and key.
 
 Genres are compared with a hand-drawn map of which ones border on each other (`GenreMap`): chillwave is close to dream pop
 and synthpop, related to shoegaze, and far from death metal. It copes with different spellings and with several genres in one tag. A

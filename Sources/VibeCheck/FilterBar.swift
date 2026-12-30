@@ -217,6 +217,6 @@ private struct VibeChoice: View {
             }
             Button("Any Vibe") { chosen = [:] }.disabled(chosen.isEmpty)
         }
-        .frame(width: 260)
+        .frame(width: 310)
     }
 }

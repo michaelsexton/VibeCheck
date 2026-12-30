@@ -13,7 +13,7 @@ public enum VibeScale: String, CaseIterable, Sendable {
         case .dreamy: "Punchy"
         case .groovy: nil
         case .tense: "Relaxed"
-        case .hyped: "Sad"
+        case .hyped: "Introspective"
         case .live: "Electronic"
         }
     }
@@ -26,8 +26,20 @@ public enum VibeScale: String, CaseIterable, Sendable {
         case .dreamy: high ? "dreamier" : "punchier"
         case .groovy: high ? "groovier" : "less groovy"
         case .tense: high ? "tenser" : "more relaxed"
-        case .hyped: high ? "more hyped" : "sadder"
+        case .hyped: high ? "more hyped" : "more introspective"
         case .live: high ? "more live" : "more electronic"
+        }
+    }
+
+    /// Whether the words for these ends of two scales say much the same. In a 360-song library, over half the songs
+    /// at one were also at the other; chance would make it a third.
+    static func overlap(_ a: (scale: VibeScale, high: Bool), _ b: (scale: VibeScale, high: Bool)) -> Bool {
+        switch Set([a.scale, b.scale]) {
+        // Intense and tense, calm and relaxed.
+        case [.intense, .tense]: a.high == b.high
+        // Intense and hyped, but calm songs needn't be introspective.
+        case [.intense, .hyped]: a.high && b.high
+        default: false
         }
     }
 }
@@ -91,7 +103,7 @@ public struct VibeIndex: Sendable {
     /// How far apart on a scale two songs must be to be told apart by it.
     public static let noticeable = 1.0 / 3
     /// How many words describe a song at most, and how many compare two. More would be hard to take in.
-    static let wordsToDescribe = 4, wordsToCompare = 3
+    static let wordsToDescribe = 2, wordsToCompare = 2
 
     /// For each scale, directions through CLAP's space from its low to its high end.
     public typealias Directions = [String: [[Float]]]
@@ -156,21 +168,22 @@ public struct VibeIndex: Sendable {
         return high ? place >= Self.clearly : place <= 1 - Self.clearly
     }
 
-    /// The qualities a song has most clearly, such as ["Dark", "Dreamy"], leaving out any that the genre already names.
+    /// The qualities a song has most clearly, such as ["Dark", "Dreamy"], leaving out any that repeat each other or the genre.
     public func description(of id: Track.ID, genre: String? = nil) -> [String] {
         let named = Set((genre ?? "").lowercased().split { !$0.isLetter }.map(String.init))
-        let found = VibeScale.allCases.compactMap { scale -> (word: String, strength: Double)? in
+        // "Electronic house" says nothing new, and "live house" sounds like a contradiction.
+        let isElectronic = GenreMap.genres(in: genre).contains(where: GenreMap.isElectronic)
+        let found = VibeScale.allCases.compactMap { scale -> Quality? in
             guard let place = place(of: id, on: scale), let word = place >= Self.clearly ? scale.high : place <= 1 - Self.clearly ? scale.low : nil,
-                  !named.contains(word.lowercased()) else { return nil }
-            return (word, abs(place - 0.5))
+                  !named.contains(word.lowercased()), !(scale == .live && isElectronic) else { return nil }
+            return Quality(word: word, scale: scale, high: place > 0.5, strength: abs(place - 0.5))
         }
-        var words = Self.strongest(found, limit: Self.wordsToDescribe)
+        let chosen = Self.strongest(found, limit: Self.wordsToDescribe)
         // Dark and intense together is what listeners call menacing.
-        if isClearly(id, .dark, high: true), isClearly(id, .intense, high: true) { words.append("Menacing") }
-        return words
+        return chosen.map(\.word) == ["Dark", "Intense"] ? ["Menacing"] : chosen.map(\.word)
     }
 
-    /// A phrase such as "Dark, calm, dreamy trip hop", or nil if the song hasn't been placed.
+    /// A phrase such as "Dark, dreamy trip hop", or nil if the song hasn't been placed.
     public func summary(of id: Track.ID, genre: String?) -> String? {
         guard contains(id), !places.isEmpty else { return nil }
         let genre = genre.flatMap(GenreName.inSentence)
@@ -189,7 +202,7 @@ public struct VibeIndex: Sendable {
     public func comparison(of other: Track.ID, with id: Track.ID) -> String? {
         guard let found = differences(of: other, from: id) else { return nil }
         guard steps(found.count) > 0 else { return "Same vibe" }
-        let phrase = Self.strongest(found, limit: Self.wordsToCompare).joined(separator: ", ")
+        let phrase = Self.strongest(found, limit: Self.wordsToCompare).map(\.word).joined(separator: ", ")
         return phrase.prefix(1).uppercased() + phrase.dropFirst()
     }
 
@@ -206,17 +219,29 @@ public struct VibeIndex: Sendable {
     /// scales neither makes "Same vibe" rare nor makes genre matter less.
     private func steps(_ differing: Int) -> Int { Int((Double(differing * 3) / Double(max(places.count, 1))).rounded()) }
 
-    private func differences(of other: Track.ID, from id: Track.ID) -> [(word: String, strength: Double)]? {
+    private struct Quality {
+        let word: String
+        let scale: VibeScale
+        let high: Bool
+        let strength: Double
+    }
+
+    private func differences(of other: Track.ID, from id: Track.ID) -> [Quality]? {
         guard !places.isEmpty, contains(id), contains(other) else { return nil }
         return VibeScale.allCases.compactMap { scale in
             guard let a = place(of: id, on: scale), let b = place(of: other, on: scale), abs(b - a) >= Self.noticeable else { return nil }
-            return (scale.comparative(high: b > a), abs(b - a))
+            return Quality(word: scale.comparative(high: b > a), scale: scale, high: b > a, strength: abs(b - a))
         }
     }
 
-    /// The words with the most behind them, in their original order.
-    private static func strongest(_ words: [(word: String, strength: Double)], limit: Int) -> [String] {
-        words.indices.sorted { (-words[$0].strength, $0) < (-words[$1].strength, $1) }.prefix(limit).sorted().map { words[$0].word }
+    /// The qualities with the most behind them that don't repeat a stronger one, in their original order.
+    private static func strongest(_ found: [Quality], limit: Int) -> [Quality] {
+        var chosen: [Int] = []
+        for i in found.indices.sorted(by: { (-found[$0].strength, $0) < (-found[$1].strength, $1) }) where chosen.count < limit {
+            let repeats = chosen.contains { VibeScale.overlap((found[$0].scale, found[$0].high), (found[i].scale, found[i].high)) }
+            if !repeats { chosen.append(i) }
+        }
+        return chosen.sorted().map { found[$0] }
     }
 
     /// How alike songs are to this one, from -1 for opposites to 1. Nil if it hasn't been heard.

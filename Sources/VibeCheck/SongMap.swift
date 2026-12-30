@@ -1,19 +1,23 @@
 import MusicCore
 import SwiftUI
 
-/// A song's waveform, showing where its tempo and key change.
+/// A song described in a few sentences, above its waveform, which shows where its tempo and key change.
 struct SongMap: View {
     @Environment(LibraryModel.self) private var library
     let track: Track
     let preferTags: Bool
+    /// Sentences to go before and after the one about tempo and key.
+    let vibe: String
+    let instruments: String?
     @State private var found: SongSections?
     @State private var failure: String?
 
     var body: some View {
         let sections = found?.counted(like: track.bpm(preferTags: preferTags)?.value)
         VStack(alignment: .leading, spacing: 8) {
-            Text("Tempo and key").font(.title2.bold())
-            Text(sections.map(summary) ?? failure ?? "Listening for changes…").foregroundStyle(.secondary).textSelection(.enabled)
+            Text([vibe, sections.map(summary) ?? failure ?? "Listening for changes…", instruments].compactMap { $0 }.joined(separator: " "))
+                .foregroundStyle(.secondary).textSelection(.enabled)
+                .help("The vibe is compared with the rest of your library. Instruments are recognized from the sound: synths and samples can pass for real ones, and quiet ones can be missed.")
             if failure == nil { graph(sections) }
         }
         .task(id: "\(track.id) \(track.modified)") {
@@ -22,7 +26,10 @@ struct SongMap: View {
             do {
                 let sections = try await library.sections(of: track)
                 if !Task.isCancelled { found = sections }
-            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+            } catch {
+                let reason = error.localizedDescription
+                if !Task.isCancelled { failure = reason.hasSuffix(".") ? reason : reason + "." }
+            }
         }
     }
 

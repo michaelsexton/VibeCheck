@@ -268,12 +268,12 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(Set(index.matching(["04", "08", "none"], limit: 3)) == ["05", "06", "07"])
     #expect(index.matching(["none"], limit: 3).isEmpty && index.matching([], limit: 3).isEmpty)
     #expect(index.place(of: "00", on: .dark) == 0 && index.place(of: "20", on: .dark) == 1 && index.place(of: "10", on: .dark) == 0.5)
-    #expect(index.description(of: "20") == ["Dark", "Intense", "Groovy", "Menacing"])
+    #expect(index.description(of: "20") == ["Menacing"])
     #expect(index.description(of: "00") == ["Bright", "Calm"] && index.description(of: "10").isEmpty)
     #expect(index.place(of: "none", on: .dark) == nil && !index.isClearly("none", .dark, high: false))
     // Song 20 is the darkest, most intense and grooviest; 00 is the opposite.
-    #expect(index.comparison(of: "20", with: "10") == "Darker, more intense, groovier")
-    #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer, less groovy")
+    #expect(index.comparison(of: "20", with: "10") == "Darker, more intense")
+    #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer")
     // A scale the model has no wording for says nothing.
     #expect(index.place(of: "20", on: .tense) == nil)
     #expect(index.comparison(of: "12", with: "10") == "Same vibe" && index.comparison(of: "none", with: "10") == nil)
@@ -304,15 +304,30 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         songs.append(String(format: "%02d", i), [cos(angle), sin(angle)])
     }
     let up: [[Float]] = [[-1, 1]], down: [[Float]] = [[1, -1]]
-    // Song 20 is at the high end of every scale but the last.
+    // Song 20 is at the high end of every scale but the last, and song 00 at the low end.
     var scales = Dictionary(uniqueKeysWithValues: VibeScale.allCases.map { ($0.rawValue, up) })
     scales["live"] = down
     let index = VibeIndex(songs, scales: scales)
     // Only so many words are used, and none that repeats the genre.
-    #expect(index.description(of: "20") == ["Dark", "Intense", "Dreamy", "Groovy", "Menacing"])
-    #expect(index.comparison(of: "20", with: "00") == "Darker, more intense, dreamier")
+    #expect(index.description(of: "20") == ["Menacing"])
+    #expect(index.comparison(of: "20", with: "00") == "Darker, more intense")
+    // Nor two words that say much the same. Opposite ends of the same scales can still go together.
+    func words(_ high: [VibeScale], _ low: [VibeScale] = [], genre: String? = nil) -> [String] {
+        let scales = high.map { ($0.rawValue, up) } + low.map { ($0.rawValue, down) }
+        return VibeIndex(songs, scales: Dictionary(uniqueKeysWithValues: scales)).description(of: "20", genre: genre)
+    }
+    #expect(words([.intense, .tense]) == ["Intense"] && words([], [.intense, .tense]) == ["Calm"])
+    #expect(words([.intense, .hyped]) == ["Intense"] && words([], [.intense, .hyped]) == ["Calm", "Introspective"])
+    #expect(words([.dark], [.hyped]) == ["Dark", "Introspective"] && words([.dark, .hyped]) == ["Dark", "Hyped"])
+    #expect(words([.tense], [.intense]) == ["Calm", "Tense"] && words([.dark, .tense]) == ["Dark", "Tense"])
+    // A word that is left out makes room for the next.
+    #expect(words([.intense, .tense, .live]) == ["Intense", "Live"])
+    // An electronic genre needs neither "electronic" nor "live".
+    #expect(words([.live], genre: "Electronic").isEmpty && words([], [.live], genre: "Deep House").isEmpty)
+    #expect(words([.live], genre: "Funk") == ["Live"] && words([], [.live], genre: "Hip Hop") == ["Electronic"])
     let electronic = VibeIndex(songs, scales: ["live": down, "tense": up])
-    #expect(electronic.summary(of: "20", genre: "House") == "Tense, electronic house")
+    #expect(electronic.summary(of: "20", genre: "House") == "Tense house")
+    #expect(electronic.summary(of: "20", genre: "Hip Hop") == "Tense, electronic hip hop")
     #expect(electronic.summary(of: "20", genre: "Electronic") == "Tense electronic music")
     // Songs 0 and 8 are far apart along the first axis but next to each other along the second.
     var spread = VibeVectors()
