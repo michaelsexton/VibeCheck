@@ -373,6 +373,39 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(only.repeatsSkipped && only.gaps[0].steps != nil && !only.next.isEmpty)
 }
 
+@Test func songFilter() {
+    func song(_ bpm: Double?, _ key: String?, _ instruments: [Instrument]?) -> Track {
+        var song = track("song", bpm: bpm, key: key)
+        song.instruments = instruments
+        return song
+    }
+    func check(_ song: Track, inGenre: Bool = true, _ set: (inout SongFilter) -> Void) -> SongFilter.Verdict {
+        var filter = SongFilter()
+        set(&filter)
+        return filter.check(song, preferTags: true, vibes: VibeIndex(), inGenres: inGenre ? ["song"] : [])
+    }
+    let house = song(122, "8A", [.synth])
+    #expect(SongFilter().isEmpty && check(house) { _ in } == .fits)
+    func all(_ filter: inout SongFilter) {
+        (filter.lowestBPM, filter.highestBPM, filter.key, filter.genres, filter.instruments) = (118, 124, MusicalKey(parsing: "8A"), ["house"], [.synth: true, .vocals: false])
+    }
+    // Everything has to fit at once.
+    #expect(check(house, all) == .fits && check(house, inGenre: false, all) == .doesNot)
+    #expect(check(song(130, "8A", [.synth]), all) == .doesNot && check(song(122, "3A", [.synth]), all) == .doesNot)
+    #expect(check(song(122, "8A", [.synth, .vocals]), all) == .doesNot && check(song(122, "8A", []), all) == .doesNot)
+    // A song that hasn't been checked isn't said to have no vocals, but one that is ruled out anyway isn't waited for.
+    #expect(check(song(122, "8A", nil), all) == .unknown && check(song(nil, "8A", [.synth]), all) == .unknown && check(song(130, "8A", nil), all) == .doesNot)
+    #expect(check(song(nil, nil, nil), all) == .unknown && check(house) { $0.vibe = [VibeScale.allCases[0]: true] } == .unknown)
+
+    // Keys that mix are the same, the relative one and a step either way.
+    let mixing = ["8A", "8B", "7A", "9A", "9B", "8B"].map { key in check(song(122, key, nil)) { $0.key = MusicalKey(parsing: "8A") } }
+    #expect(mixing == [.fits, .fits, .fits, .fits, .doesNot, .fits])
+    #expect(check(song(122, "9A", nil)) { ($0.key, $0.includesMixingKeys) = (MusicalKey(parsing: "8A"), false) } == .doesNot)
+    // The range can be open, includes what is shown as its ends, and works either way around.
+    #expect(check(song(124.04, nil, nil)) { $0.highestBPM = 124 } == .fits && check(song(124.1, nil, nil)) { $0.highestBPM = 124 } == .doesNot)
+    #expect(check(house) { ($0.lowestBPM, $0.highestBPM) = (124, 118) } == .fits && check(house) { $0.lowestBPM = 123 } == .doesNot)
+}
+
 @Test func genreGroups() async {
     func song(_ path: String, _ artist: String, _ genre: String?) -> (Track.ID, Track) {
         var song = track(path, bpm: nil, key: nil)

@@ -34,8 +34,10 @@ final class LibraryModel {
         didSet { UserDefaults.standard.set(preferTags, forKey: "preferTags"); listRefresher.now() }
     }
 
-    /// The end of each scale that songs in the table must clearly be at, where true is the high end.
-    var vibeFilter: [VibeScale: Bool] = [:] { didSet { if vibeFilter != oldValue { listRefresher.now() } } }
+    /// What songs in the table must have, besides what is searched for.
+    var filter = SongFilter() { didSet { if filter != oldValue { listRefresher.now() } } }
+    /// How many songs might fit the filter, but can't be judged because they haven't been checked.
+    private(set) var uncheckedCount = 0
 
     private var tracks: [Track.ID: Track] = [:] { didSet { tracksVersion += 1 } }
     @ObservationIgnored private var tracksVersion = 0
@@ -445,6 +447,7 @@ final class LibraryModel {
         let tracks = tracks
         groups = await Task.detached(priority: .userInitiated) { await LibraryGroups(tracks) }.value
         revision += 1
+        if !filter.genres.isEmpty { listRefresher.now() }
     }
 
     private func updateVibes() async {
@@ -454,12 +457,12 @@ final class LibraryModel {
             let vectors = try await store.vectors()
             vibes = await Task.detached(priority: .userInitiated) { VibeIndex(vectors, scales: scales) }.value
             revision += 1
-            if !vibeFilter.isEmpty { listRefresher.now() }
+            if !filter.vibe.isEmpty { listRefresher.now() }
         } catch { errorMessage = error.localizedDescription }
     }
 
     private func updateList() async {
-        let tracks = tracks, version = tracksVersion, preferTags = preferTags, vibes = vibes, filter = vibeFilter, shown = visibleTracks
+        let tracks = tracks, version = tracksVersion, preferTags = preferTags, vibes = vibes, filter = filter, genres = groups.genres, shown = visibleTracks
         let words = searchText.split(separator: " ").map { word in
             (text: String(word), instruments: Instrument.allCases.filter { $0.matches(String(word)) })
         }
@@ -469,7 +472,7 @@ final class LibraryModel {
             return comparator
         }
         let known = sorted.flatMap { $0.version == version && $0.order == order ? $0.tracks : nil }
-        let (all, matches) = await Task.detached(priority: .userInitiated) {
+        let (all, matches, unchecked) = await Task.detached(priority: .userInitiated) {
             let all = known ?? tracks.values.sorted { a, b in
                 for comparator in order {
                     let result = comparator.compare(a, b)
@@ -477,8 +480,16 @@ final class LibraryModel {
                 }
                 return a.path < b.path
             }
+            let inGenres = Set(genres.filter { filter.genres.contains($0.id) }.flatMap(\.songs))
+            var unchecked = 0
             let matches = words.isEmpty && filter.isEmpty ? all : all.filter { track in
-                if !filter.allSatisfy({ vibes.isClearly(track.id, $0, high: $1) }) { return false }
+                let verdict = filter.isEmpty ? .fits : filter.check(track, preferTags: preferTags, vibes: vibes, inGenres: inGenres)
+                if verdict == .doesNot { return false }
+                guard isFound(track) else { return false }
+                if verdict == .unknown { unchecked += 1 }
+                return verdict == .fits
+            }
+            func isFound(_ track: Track) -> Bool {
                 guard !words.isEmpty else { return true }
                 let key = track.key(preferTags: preferTags)?.value
                 let text = [track.title, track.artist, track.album ?? "", track.genre ?? "", key?.camelot ?? "", key?.name ?? ""]
@@ -487,11 +498,12 @@ final class LibraryModel {
                     text.localizedStandardContains(word.text) || word.instruments.contains { track.instruments?.contains($0) == true }
                 }
             }
-            return (all, matches == shown ? nil : matches)
+            return (all, matches == shown ? nil : matches, unchecked)
         }.value
         sorted = (all, version, order)
         // Handing the table the same songs again would make it compare them all.
         if let matches { visibleTracks = matches }
+        if uncheckedCount != unchecked { uncheckedCount = unchecked }
     }
 
     func tracks(byArtistID id: String) -> [Track] {

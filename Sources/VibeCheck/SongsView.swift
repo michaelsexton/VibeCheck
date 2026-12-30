@@ -10,42 +10,38 @@ struct SongsView: View {
 
     var body: some View {
         @Bindable var library = library
-        SongTable(songs: library.visibleTracks, version: library.listVersion, preferTags: library.preferTags,
-                  sortOrder: $library.sortOrder, selection: $selection, open: showSong) {
-            songMenu(for: $0, in: library.visibleTracks, library: library, player: player, showSong: showSong, showArtist: showArtist)
-        }
-        .overlay {
-            if library.visibleTracks.isEmpty, !library.searchText.isEmpty {
-                ContentUnavailableView.search(text: library.searchText)
-            } else if library.visibleTracks.isEmpty, !library.vibeFilter.isEmpty {
-                ContentUnavailableView {
-                    Label("No Songs With This Vibe", systemImage: "waveform")
-                } actions: {
-                    Button("Show All Songs") { library.vibeFilter = [:] }
-                }
-            } else if library.trackCount == 0, !library.isScanning {
-                ContentUnavailableView("No Songs Found", systemImage: "music.note",
-                                       description: Text("These folders have no MP3, AAC, ALAC, FLAC, WAV or AIFF files."))
+        VStack(spacing: 0) {
+            FilterBar()
+            Divider()
+            SongTable(songs: library.visibleTracks, version: library.listVersion, preferTags: library.preferTags,
+                      sortOrder: $library.sortOrder, selection: $selection, takesFocus: true, open: showSong) {
+                songMenu(for: $0, in: library.visibleTracks, library: library, player: player, showSong: showSong, showArtist: showArtist)
             }
+            .overlay { if library.visibleTracks.isEmpty { nothing } }
         }
         .searchable(text: $library.searchText, prompt: "Title, artist, genre, key or instrument")
-        .toolbar {
-            Menu(vibeTitle, systemImage: "waveform") {
-                ForEach(VibeScale.allCases, id: \.self) { scale in
-                    Picker("\(scale.low) or \(scale.high.lowercased())", selection: $library.vibeFilter[scale]) {
-                        Text("Any").tag(Bool?.none)
-                        Text(scale.low).tag(Bool?.some(false))
-                        Text(scale.high).tag(Bool?.some(true))
-                    }
-                    .pickerStyle(.inline)
-                }
-                Divider()
-                Button("Show All Songs") { library.vibeFilter = [:] }.disabled(library.vibeFilter.isEmpty)
-            }
-            .labelStyle(.titleAndIcon).help("Show only songs with a certain vibe")
-        }
         .navigationTitle("Songs")
-        .navigationSubtitle("\(library.visibleTracks.count) songs")
+        .navigationSubtitle(library.filter.isEmpty && library.searchText.isEmpty ? "\(library.trackCount.formatted()) songs"
+            : "\(library.visibleTracks.count.formatted()) of \(library.trackCount.formatted()) songs"
+                + (library.uncheckedCount > 0 ? ", \(library.uncheckedCount.formatted()) not checked yet" : ""))
+    }
+
+    @ViewBuilder private var nothing: some View {
+        if library.trackCount > 0, !library.filter.isEmpty {
+            ContentUnavailableView {
+                Label("No Matching Songs", systemImage: "line.3.horizontal.decrease")
+            } description: {
+                Text(library.uncheckedCount > 0 ? "Songs that haven’t been checked yet might fit. Try a wider BPM range or fewer filters."
+                    : "Try a wider BPM range or fewer filters.")
+            } actions: {
+                Button("Clear Filters") { library.filter = SongFilter() }
+            }
+        } else if !library.searchText.isEmpty {
+            ContentUnavailableView.search(text: library.searchText)
+        } else if library.trackCount == 0, !library.isScanning {
+            ContentUnavailableView("No Songs Found", systemImage: "music.note",
+                                   description: Text("These folders have no MP3, AAC, ALAC, FLAC, WAV or AIFF files."))
+        }
     }
 }
 
@@ -79,13 +75,6 @@ struct SongsView: View {
         .separator(),
         ActionItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(ids.map { URL(fileURLWithPath: $0) }) },
     ]
-}
-
-extension SongsView {
-    private var vibeTitle: String {
-        let chosen = VibeScale.allCases.compactMap { scale in library.vibeFilter[scale].map { $0 ? scale.high : scale.low } }
-        return chosen.isEmpty ? "Vibe" : chosen.joined(separator: ", ")
-    }
 }
 
 extension Track {

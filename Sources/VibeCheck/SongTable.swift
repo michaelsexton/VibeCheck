@@ -11,6 +11,8 @@ struct SongTable: NSViewRepresentable {
     let preferTags: Bool
     @Binding var sortOrder: [TrackComparator]
     @Binding var selection: Set<Track.ID>
+    /// Whether the keyboard starts out in the table rather than in a text field near it.
+    var takesFocus = false
     let open: (Track.ID) -> Void
     /// The menu for these songs.
     let menu: (Set<Track.ID>) -> [NSMenuItem]
@@ -43,6 +45,7 @@ struct SongTable: NSViewRepresentable {
         table.target = coordinator
         table.doubleAction = #selector(Coordinator.openClicked)
         table.openSelected = { [weak coordinator] in coordinator?.openSelected() }
+        table.takesFocus = takesFocus
         table.menu = NSMenu()
         table.menu?.delegate = coordinator
         table.setAccessibilityLabel("Songs")
@@ -156,6 +159,19 @@ struct SongTable: NSViewRepresentable {
 }
 
 private final class SongTableView: NSTableView {
+    var takesFocus = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard takesFocus, let window else { return }
+        if !window.isVisible { window.initialFirstResponder = self }
+        // A list that the user is moving through, such as the sidebar, keeps it.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, window.firstResponder === window || window.firstResponder is NSText else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
     var openSelected: () -> Void = {}
 
     override func keyDown(with event: NSEvent) {

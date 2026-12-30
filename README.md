@@ -84,8 +84,8 @@ left out because synth bass is mistaken for it, and drums because nearly every s
 ## Vibe
 
 Each song is placed on three scales: bright to dark, calm to intense, and groovy to dreamy. Places
-are relative to your library, so they shift as it grows, and need at least 20 songs. The Vibe menu
-in Songs filters by them; a song counts as dark, say, if it is in the darkest third.
+are relative to your library, so they shift as it grows, and need at least 20 songs. The Vibe filter
+in Songs uses them; a song counts as dark, say, if it is in the darkest third.
 
 They come from CLAP, a model that matches music with descriptions of it. It runs on this Mac and
 averages eight ten-second excerpts per song. The model (140 MB) is not in version control. Without
@@ -131,6 +131,13 @@ CLAP was no better than guessing "House" at naming genres, so it isn't used for 
 Songs are grouped by album and album artist, with covers read from the files' tags. When the album
 artist is missing, three or more artists on one album in the same folder count as a compilation.
 Songs without an album tag appear only under Songs and Artists.
+
+## Filters
+
+The strip above the Songs table filters by BPM range, key, genre, instruments and vibe, all at once and together with the
+search field: 118 to 124 BPM, mixes with 8A, house, without vocals. Several genres show songs in any of them. Choosing a key also shows
+the relative key and one step either way, unless you turn that off. A song that hasn't been checked for something you filter by is left out, and the title bar
+says how many of those there are.
 
 ## Genres
 
