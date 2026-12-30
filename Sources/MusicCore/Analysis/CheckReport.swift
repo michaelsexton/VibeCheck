@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 
 /// The songs that a check couldn't fully work out, and why, in words for the user.
@@ -57,10 +56,7 @@ public struct CheckReport: Sendable {
 
     static func reason(for error: any Error, at url: URL) -> String {
         if !FileManager.default.isReadableFile(atPath: url.path) {
-            let parts = url.pathComponents
-            if parts.count > 2, parts[1] == "Volumes", !FileManager.default.fileExists(atPath: "/Volumes/\(parts[2])") {
-                return "The drive “\(parts[2])” isn’t connected"
-            }
+            if let drive = Drives.missingDrive(for: url) { return "The drive “\(drive)” isn’t connected" }
             return FileManager.default.fileExists(atPath: url.path) ? "VibeCheck isn’t allowed to read the file"
                 : "The file has been moved, renamed or deleted"
         }
@@ -69,7 +65,7 @@ public struct CheckReport: Sendable {
         case AnalysisError.tooShort: return "The song is too short"
         case AnalysisError.noAudio: return "The file has no audio in it"
         case AnalysisError.decodeFailed(let why): return "The file may be damaged (\(why))"
-        case let error as NSError where error.domain == AVFoundationErrorDomain: return "The file may be damaged (\(error.localizedDescription))"
+        case let error where AudioDecoder.meansDamage(error): return "The file may be damaged (\(error.localizedDescription))"
         default:
             let text = error.localizedDescription
             return text.hasSuffix(".") ? String(text.dropLast()) : text

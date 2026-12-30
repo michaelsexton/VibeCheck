@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 /// Where a song's tempo and key change, and what its waveform looks like.
@@ -98,7 +97,7 @@ public enum SectionFinder {
     }
 
     static func waveform(_ samples: [Float], bars: Int = 300) -> [UInt8] {
-        let levels = (0..<bars).map { i in vDSP.rootMeanSquare(samples[samples.count * i / bars..<samples.count * (i + 1) / bars]) }
+        let levels = (0..<bars).map { i in Math.rootMeanSquare(samples[samples.count * i / bars..<samples.count * (i + 1) / bars]) }
         guard let loudest = levels.max(), loudest > 1e-5 else { return levels.map { _ in 0 } }
         return levels.map { UInt8($0 / loudest * 255) }
     }
@@ -165,7 +164,7 @@ public enum SectionFinder {
         let perSecond = rate / Double(TempoDetector.hop)
         let width = min(onsets.count, Int(window * perSecond)), stride = Int(step * perSecond)
         let rhythms = Swift.stride(from: 0, through: onsets.count - width, by: stride).map { start -> TempoDetector.Rhythm? in
-            let part = Array(onsets[start..<start + width]), mean = vDSP.mean(part)
+            let part = Array(onsets[start..<start + width]), mean = Math.mean(part)
             return TempoDetector.Rhythm(part.map { $0 - mean }, fps: perSecond)
         }
         // 1% apart.

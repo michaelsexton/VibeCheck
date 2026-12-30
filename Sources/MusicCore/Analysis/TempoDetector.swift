@@ -1,4 +1,4 @@
-import Accelerate
+import Foundation
 
 /// Finds tempo from the periodicity of note onsets.
 enum TempoDetector {
@@ -134,7 +134,7 @@ enum TempoDetector {
         let smooth = (0..<frames).map { t -> Float in
             0.25 * peaks[max(0, t - 1)] + 0.5 * peaks[t] + 0.25 * peaks[min(frames - 1, t + 1)]
         }
-        let mean = vDSP.mean(smooth)
+        let mean = Math.mean(smooth)
         return smooth.map { $0 - mean }
     }
 }

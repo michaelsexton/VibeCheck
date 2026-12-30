@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 /// A quality that songs have more or less of, usually with an opposite.
@@ -75,20 +74,12 @@ public struct VibeVectors: Sendable {
     /// Each song's dot product with `direction`.
     fileprivate func along(_ direction: [Float]) -> [Float] {
         guard !ids.isEmpty else { return [] }
-        var result = [Float](repeating: 0, count: ids.count)
-        vDSP_mmul(values, 1, direction, 1, &result, 1, vDSP_Length(ids.count), 1, vDSP_Length(size))
-        return result
+        return Math.product(values, direction, rows: ids.count, columns: 1, shared: size)
     }
 
     fileprivate func vector(_ row: Int) -> [Float] { Array(values[row * size..<(row + 1) * size]) }
 
-    fileprivate var average: [Float] {
-        var sum = [Float](repeating: 0, count: size)
-        values.withUnsafeBufferPointer { all in
-            for row in ids.indices { vDSP_vadd(sum, 1, all.baseAddress! + row * size, 1, &sum, 1, vDSP_Length(size)) }
-        }
-        return vDSP.divide(sum, Float(max(ids.count, 1)))
-    }
+    fileprivate var average: [Float] { Math.divide(Math.sumOfRows(values, width: size), Float(max(ids.count, 1))) }
 }
 
 /// Places songs on the vibe scales and finds ones that feel alike, always relative to the songs heard so far.
@@ -124,7 +115,7 @@ public struct VibeIndex: Sendable {
         let average = vectors.average
         self.average = average
         // The vectors have unit length, so |v - a|² is 1 - 2v·a + a·a.
-        let size = vDSP.dot(average, average)
+        let size = Math.dot(average, average)
         distances = vectors.along(average).map { max(0, 1 - 2 * $0 + size).squareRoot() }
 
         var places: [VibeScale: [Double]] = [:]
@@ -134,9 +125,9 @@ public struct VibeIndex: Sendable {
                 guard !wordings.isEmpty else { continue }
                 var totals = [Double](repeating: 0, count: count)
                 for wording in wordings {
-                    let scores = vDSP.floatToDouble(vectors.along(wording))
-                    let mean = vDSP.mean(scores)
-                    let spread = max(vDSP.rootMeanSquare(vDSP.add(-mean, scores)), 1e-9)
+                    let scores = Math.doubles(vectors.along(wording))
+                    let mean = Math.mean(scores)
+                    let spread = max(Math.rootMeanSquare(Math.add(-mean, scores)), 1e-9)
                     for i in totals.indices { totals[i] += (scores[i] - mean) / spread }
                 }
                 let order = totals.indices.sorted { a, b in
@@ -231,8 +222,8 @@ public struct VibeIndex: Sendable {
     /// How alike songs are to this one, from -1 for opposites to 1. Nil if it hasn't been heard.
     func likeness(to id: Track.ID) -> ((Track.ID) -> Float?)? {
         guard let row = rows[id], distances[row] > 0 else { return nil }
-        let direction = vDSP.divide(vDSP.subtract(vectors.vector(row), average), distances[row])
-        let offset = vDSP.dot(average, direction), along = vectors.along(direction)
+        let direction = Math.divide(Math.subtract(vectors.vector(row)[...], average[...]), distances[row])
+        let offset = Math.dot(average, direction), along = vectors.along(direction)
         return { [rows, distances] other in
             rows[other].flatMap { distances[$0] > 0 ? (along[$0] - offset) / distances[$0] : nil }
         }
@@ -246,9 +237,9 @@ public struct VibeIndex: Sendable {
         guard !known.isEmpty else { return [] }
         var shared = [Float](repeating: 0, count: vectors.size)
         for row in known.sorted() where distances[row] > 0 {
-            shared = vDSP.add(shared, vDSP.divide(vDSP.subtract(vectors.vector(row), average), distances[row]))
+            shared = Math.add(shared, Math.divide(Math.subtract(vectors.vector(row)[...], average[...]), distances[row]))
         }
-        let offset = vDSP.dot(average, shared)
+        let offset = Math.dot(average, shared)
         let likeness = zip(vectors.along(shared), distances).map { $1 > 0 ? ($0 - offset) / $1 : 0 }
         let ranked = likeness.indices.filter { !known.contains($0) }.sorted { a, b in
             likeness[a] == likeness[b] ? vectors.ids[a] < vectors.ids[b] : likeness[a] > likeness[b]

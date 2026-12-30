@@ -178,7 +178,8 @@ every row on each change.
 
 ## Layout
 
-- `Sources/MusicCore`: analysis, scanning, storage and service clients
+- `Sources/MusicCore`: analysis, scanning, storage and service clients. What it needs from Apple's frameworks is behind the
+  interfaces in `Platform/Interfaces.swift`, provided by `Platform/Apple`
 - `Sources/VibeCheck`: the SwiftUI app
 - `Models`: the converted CLAP and MAEST models, the directions of the vibe scales and the names of MAEST's styles
 - `Sources/music-analyze`: command-line tool for single files, similarity lookups and benchmarks

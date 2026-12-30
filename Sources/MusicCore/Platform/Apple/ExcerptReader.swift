@@ -1,3 +1,4 @@
+#if canImport(Darwin)
 import AudioToolbox
 import Foundation
 
@@ -58,3 +59,4 @@ final class ExcerptReader {
         return (0..<done).map { (samples[2 * $0] + samples[2 * $0 + 1]) / 2 }
     }
 }
+#endif

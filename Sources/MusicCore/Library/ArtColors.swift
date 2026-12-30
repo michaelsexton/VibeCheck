@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 /// A color in sRGB, with components from 0 to 1.
@@ -71,19 +70,12 @@ public struct ArtColors: Hashable, Sendable {
     /// How much of the colors goes into the page's background.
     public static let wash = 0.3
 
+    static let side = 48
+
     /// Nil for covers that are black and white, or close to it.
-    public init?(_ image: CGImage) {
-        let side = 48, bins = 24
-        var bytes = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn = bytes.withUnsafeMutableBytes { buffer in
-            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return nil }
+    /// `bytes` is the cover shrunk to `side` by `side` sRGB pixels: red, green, blue and one unused.
+    init?(pixels bytes: [UInt8]) {
+        let side = Self.side, bins = 24
 
         // Adds up how colorful each hue is over the whole cover, so a big muted area and a small vivid one both count.
         var sums = [(weight: Double, color: RGB)](repeating: (0, .black), count: bins)

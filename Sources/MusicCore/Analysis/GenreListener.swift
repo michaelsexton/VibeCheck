@@ -1,4 +1,3 @@
-import CoreML
 import Foundation
 
 /// One of the styles that `GenreListener` recognizes, and how sure it is of it.
@@ -18,26 +17,24 @@ public struct StyleGuess: Codable, Hashable, Sendable {
 public final class GenreListener: Sendable {
     /// Bump when the model or excerpts change so stored results are recomputed.
     public static let version = 1
-    static let modelName = "MAEST.mlmodelc"
+    private static let modelName = "MAEST"
     private static let sampleRate = 16_000.0
     private static let samples = 1876 * 256
 
-    // Only used on `queue`.
-    private nonisolated(unsafe) let model: MLModel
+    /// Only used on `queue`.
+    private let model: Model
     private let styles: [String]
     /// The model takes a lot of memory while it runs, and running it twice at once is no faster.
     private let queue = DispatchQueue(label: "GenreListener")
 
     public static func exists(in folder: URL) -> Bool {
-        FileManager.default.fileExists(atPath: folder.appending(path: modelName).path)
+        FileManager.default.fileExists(atPath: folder.appending(path: Model.fileName(modelName)).path)
     }
 
-    /// `folder` holds `MAEST.mlmodelc` and `styles.json`, made by `scripts/convert-maest.py`.
+    /// `folder` holds the MAEST model and `styles.json`, made by `scripts/convert-maest.py`.
     public init(folder: URL) throws {
-        let configuration = MLModelConfiguration()
-        // The Neural Engine takes minutes to get ready for this model, if it ever does.
-        configuration.computeUnits = .cpuAndGPU
-        model = try MLModel(contentsOf: folder.appending(path: Self.modelName), configuration: configuration)
+        // Apple's Neural Engine takes minutes to get ready for this model, if it ever does.
+        model = try Model(Self.modelName, in: folder, samples: Self.samples, output: "styles", runsOn: .gpu)
         styles = try JSONDecoder().decode([String].self, from: Data(contentsOf: folder.appending(path: "styles.json")))
     }
 
@@ -65,15 +62,9 @@ public final class GenreListener: Sendable {
     }
 
     private func hearNow(_ audio: [Float]) throws -> [Float] {
-        let input = try MLMultiArray(shape: [1, NSNumber(value: Self.samples)], dataType: .float32)
-        input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, _ in
-            // What is missing from a short song is left silent, as in training.
-            let rest = buffer.update(fromContentsOf: audio.prefix(buffer.count))
-            buffer[rest...].update(repeating: 0)
-        }
-        let features = try MLDictionaryFeatureProvider(dictionary: ["audio": input])
-        guard let output = try model.prediction(from: features).featureValue(for: "styles")?.multiArrayValue,
-              output.count == styles.count else { throw AnalysisError.decodeFailed("unexpected model output") }
-        return (0..<styles.count).map { output[$0].floatValue }
+        // What is missing from a short song is left silent, as in training.
+        let scores = try model.predictNow(audio)
+        guard scores.count == styles.count else { throw AnalysisError.decodeFailed("unexpected model output") }
+        return scores
     }
 }

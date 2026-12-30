@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 /// How far apart two songs' genres are, closest first.
 public enum GenreCloseness: Int, Comparable, Sendable {
@@ -199,7 +198,7 @@ public enum GenreMap {
         return result
     }
 
-    private static let vague = OSAllocatedUnfairLock(initialState: [String: Bool]())
+    private static let vague = Lock(initialState: [String: Bool]())
 
     private static func saysTooLittle(_ tag: String) -> Bool {
         let tag = tag.trimmingCharacters(in: .whitespaces)

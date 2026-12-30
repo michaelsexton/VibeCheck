@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 public struct AudioAnalysis: Sendable, Equatable {
@@ -44,7 +43,7 @@ public enum AudioAnalyzer {
 
     /// Makes quiet and loud masters equally loud, so thresholds behave the same for both. Nil for silence.
     static func leveled(_ samples: [Float]) -> [Float]? {
-        let rms = vDSP.rootMeanSquare(samples)
-        return rms > 1e-5 ? vDSP.multiply(0.1 / rms, samples) : nil
+        let rms = Math.rootMeanSquare(samples[...])
+        return rms > 1e-5 ? Math.multiply(0.1 / rms, samples) : nil
     }
 }

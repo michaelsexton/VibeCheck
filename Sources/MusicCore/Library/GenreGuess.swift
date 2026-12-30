@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 /// Turns the styles that `GenreListener` hears into genres as they're named elsewhere in the app.
 public enum GenreGuess {
@@ -46,7 +45,7 @@ public enum GenreGuess {
         return name
     }
 
-    private static let known = OSAllocatedUnfairLock(initialState: [String: String]())
+    private static let known = Lock(initialState: [String: String]())
 
     /// What the map would get wrong by name, or doesn't have but can place better than by genre alone.
     private static let placed: [String: [String]] = [

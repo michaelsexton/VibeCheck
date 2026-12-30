@@ -1,31 +1,16 @@
+#if canImport(Darwin)
 import AVFoundation
 
-public enum AnalysisError: LocalizedError {
-    case noAudio, tooShort, silent, decodeFailed(String)
-    public var errorDescription: String? {
-        switch self {
-        case .noAudio: "No audio track found"
-        case .tooShort: "Too short to analyze"
-        case .silent: "Nothing but silence"
-        case .decodeFailed(let why): "Could not decode: \(why)"
-        }
-    }
-}
-
-enum AudioDecoder {
-    /// Decodes up to `maxSeconds` from the middle of the file to mono floats.
-    /// The middle avoids sparse intros and fade-outs.
+enum AppleAudioDecoder: AudioDecoding {
     static func decodeMono(url: URL, sampleRate: Double, maxSeconds: Double) async throws -> [Float] {
         let (asset, track, duration) = try await open(url)
         let range = duration > maxSeconds ? ((duration - maxSeconds) / 2, maxSeconds) : nil
         return try await read(asset, track, sampleRate: sampleRate, range: range, expected: min(duration + 1, maxSeconds))
     }
 
-    /// Decodes `count` mono excerpts spread through the file, or the whole file if it's shorter than one.
-    /// `margin` is how much of it to leave out at either end, from 0 to 0.5.
-    static func decodeExcerpts(url: URL, sampleRate: Double, count: Int, seconds: Double, margin: Double = 0.08) async throws -> [[Float]] {
+    static func decodeExcerpts(url: URL, sampleRate: Double, count: Int, seconds: Double, margin: Double) async throws -> [[Float]] {
         func start(_ i: Int, of duration: Double) -> Double {
-            (duration - seconds) * (margin + (1 - 2 * margin) * Double(i) / Double(max(1, count - 1)))
+            excerptStart(i, of: count, seconds: seconds, margin: margin, duration: duration)
         }
         if let reader = ExcerptReader(url: url, sampleRate: sampleRate), reader.duration > seconds {
             var excerpts: [[Float]] = []
@@ -52,6 +37,8 @@ enum AudioDecoder {
         for i in 0..<count { excerpts.append(try await mono((start(i, of: duration), seconds))) }
         return excerpts
     }
+
+    static func meansDamage(_ error: any Error) -> Bool { (error as NSError).domain == AVFoundationErrorDomain }
 
     private static func open(_ url: URL, precise: Bool = false) async throws -> (AVURLAsset, AVAssetTrack, duration: Double) {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: precise])
@@ -133,3 +120,4 @@ enum AudioDecoder {
         return samples
     }
 }
+#endif
