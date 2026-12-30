@@ -1,10 +1,11 @@
 """Converts MAEST, which recognizes 519 styles of music, to Core ML.
 
-Set up Python as in convert-clap.py, then:
+get-models.sh downloads the model, sets up Python and runs this. To run it yourself, delete Models/MAEST.mlmodelc, then:
 
-    build/clap-venv/bin/python scripts/convert-maest.py <model folder> Models
+    scripts/get-models.sh --keep
+    build/models/venv/bin/python scripts/convert-maest.py build/models/maest Models
 
-<model folder> holds config.json and model.safetensors of huggingface.co/mtg-upf/discogs-maest-30s-pw-129e-519l.
+build/models/maest holds config.json and model.safetensors of huggingface.co/mtg-upf/discogs-maest-30s-pw-129e-519l.
 Its makers, the Music Technology Group in Barcelona, license their models for non-commercial use (CC BY-NC-SA 4.0).
 """
 import json, shutil, sys

@@ -1,12 +1,13 @@
 """Converts CLAP's audio half to Core ML and works out the vibe scales.
 
-    uv venv --python 3.12 build/clap-venv
-    uv pip install --python build/clap-venv/bin/python torch==2.7.0 transformers==5.27.1 coremltools==9.0 "numpy<2.4"
-    build/clap-venv/bin/python scripts/convert-clap.py <model folder> Models
+get-models.sh downloads the model, sets up Python and runs this. To run it yourself, delete Models/CLAP.mlmodelc, then:
+
+    scripts/get-models.sh --keep
+    build/models/venv/bin/python scripts/convert-clap.py build/models/clap Models
 
 Add --only-scales after changing SCALES: the model stays as it is, and no song has to be listened to again.
 
-<model folder> holds the files of huggingface.co/laion/larger_clap_music_and_speech.
+build/models/clap holds the files of huggingface.co/laion/larger_clap_music_and_speech.
 Its sibling larger_clap_music looks right but was published untrained: don't use it.
 """
 import json, shutil, sys
