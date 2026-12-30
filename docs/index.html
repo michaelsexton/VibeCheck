@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VibeCheck for Mac</title>
+<meta name="description" content="A native Mac app that finds the key, tempo and vibe of every song in your music folders, and shows which ones mix well.">
+<meta property="og:title" content="VibeCheck for Mac">
+<meta property="og:description" content="Finds the key, tempo and vibe of every song in your music folders, and shows which ones mix well.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://michaelsexton.github.io/VibeCheck/">
+<meta property="og:image" content="https://michaelsexton.github.io/VibeCheck/icon.png">
+<link rel="icon" href="icon.png">
+<style>
+/* Colors come from the app icon (scripts/make-icon.swift). */
+:root{color-scheme:light;--plum:#3a2a52;--pink:#ffafc5;--hot:#f2557f;--peach:#ffd9a8;--cream:#fff6e4;--lilac:#cbbcf8;
+  --round:ui-rounded,"SF Pro Rounded","Arial Rounded MT Bold",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--cream);color:var(--plum);font:17px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:var(--round);font-weight:800;line-height:1.08;letter-spacing:-.015em;margin:0;text-wrap:balance}
+h1{font-size:clamp(36px,4.6vw,56px)}
+h2{font-size:clamp(30px,3.6vw,44px)}
+h3{font-size:21px}
+p{margin:16px 0 0;max-width:58ch}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--plum);outline-offset:3px;border-radius:8px}
+.band{padding:clamp(56px,7vw,104px) max(5vw,20px)}
+.in{max-width:1160px;margin:auto}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,6vw,88px);align-items:center}
+.small{font-size:14px}
+
+/* First screen */
+.hero{background:var(--pink);position:relative;overflow:hidden;padding-top:0;padding-bottom:clamp(150px,20vw,270px)}
+.hero::before{content:"";position:absolute;width:max(760px,72vw);aspect-ratio:1;border-radius:50%;background:var(--peach);right:-16vw;top:-14vw}
+.hero .in{position:relative}
+nav{display:flex;align-items:center;gap:8px 26px;padding:18px 0;font-weight:600}
+nav a{text-decoration:none;padding:10px 0}
+nav a:hover{text-decoration:underline}
+nav .logo{display:flex;align-items:center;gap:8px;margin-right:auto;font:800 21px var(--round)}
+.hero .two{padding-top:clamp(16px,3vw,44px)}
+.hero p{font-size:19px}
+.buttons{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.button{display:inline-flex;align-items:center;min-height:48px;padding:0 24px;border-radius:24px;border:2px solid var(--plum);font:700 17px var(--round);text-decoration:none}
+.button.main{background:var(--plum);color:#fff}
+.button:hover{background:#523d72;border-color:#523d72;color:#fff}
+.mascot{display:block;width:100%;max-width:520px;margin:auto}
+.head{transform-origin:512px 780px;animation:nod 1.333s ease-in-out infinite alternate}
+@keyframes nod{from{transform:rotate(-11deg)}to{transform:rotate(-6deg)}}
+
+/* Screenshot */
+.shot{background:var(--plum);color:#fff;padding-top:0}
+.shot img{display:block;width:109%;max-width:none;height:auto;margin:0 -4.5%;position:relative;margin-top:clamp(-250px,-18vw,-110px)}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 48px}
+.facts p{margin-top:8px;color:#e6dcf5}
+
+/* Key wheel */
+#wheel{display:block;width:100%;max-width:500px;margin:auto}
+#wheel g{cursor:pointer;outline:none}
+#wheel path{stroke:var(--cream);stroke-width:4;transition:fill .2s}
+#wheel text{font:700 17px var(--round);text-anchor:middle;dominant-baseline:central;pointer-events:none;fill:var(--plum)}
+#wheel g:focus-visible path{stroke:var(--plum)}
+.matches{list-style:none;margin:24px 0 0;padding:0}
+.matches li{display:flex;align-items:center;gap:14px;padding:9px 0;border-top:1px solid #3a2a5226}
+.chip{flex:none;width:58px;text-align:center;border-radius:14px;padding:3px 0;font:700 16px var(--round)}
+.matches span:last-child{margin-left:auto;font-size:15px}
+
+/* Vibe scales */
+.vibes{background:var(--lilac)}
+.scale{display:grid;grid-template-columns:82px minmax(0,1fr) 82px;gap:14px;align-items:center;padding:11px 0;font-weight:600}
+.scale span:last-child{text-align:right}
+.track{height:12px;border-radius:6px;background:#fff8;position:relative}
+.track i{position:absolute;top:50%;width:26px;height:26px;margin:-13px;border-radius:50%;background:var(--hot);border:4px solid #fff}
+
+/* VibeMix */
+.mix{background:var(--peach)}
+.steps{display:flex;align-items:flex-end;gap:clamp(4px,1vw,14px);margin-top:44px;height:310px}
+.steps div{flex:1;border-radius:16px 16px 0 0;background:#fff9;display:flex;flex-direction:column;align-items:center;padding-top:16px;font:700 clamp(16px,2.2vw,26px)/1.2 var(--round)}
+.steps small{font:500 clamp(13px,1.3vw,15px)/1.5 system-ui,sans-serif}
+.steps .mine{background:var(--plum);color:#fff}
+
+/* Build */
+.build{background:var(--plum);color:#fff}
+pre{overflow-x:auto;margin:0;padding:24px;border-radius:18px;background:#271b39;font:14px/1.9 ui-monospace,Menlo,monospace}
+.build .button{border-color:#fff}
+.build :focus-visible{outline-color:#fff}
+footer{padding:28px max(5vw,20px);background:#271b39;color:#e6dcf5}
+footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px}
+
+@media(max-width:760px){
+  .two,.facts{grid-template-columns:minmax(0,1fr)}
+  nav a:not(.logo):not(.keep){display:none}
+  .mascot{max-width:330px}
+  .steps{height:250px}
+}
+@media(prefers-reduced-motion:reduce){.head{animation:none;transform:rotate(-9deg)}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<header class="band hero"><div class="in">
+  <nav>
+    <a class="logo" href="#"><img src="icon.png" width="44" height="44" alt="">VibeCheck</a>
+    <a href="#keys">Keys</a>
+    <a href="#vibes">Vibes</a>
+    <a href="#vibemix">VibeMix</a>
+    <a class="keep" href="https://github.com/michaelsexton/VibeCheck">GitHub</a>
+  </nav>
+  <div class="two">
+    <div>
+      <h1>Find the key, tempo and vibe of every song you own</h1>
+      <p>VibeCheck is a native Mac app that builds a library from your music folders and shows you which songs go together. It never changes your files.</p>
+      <div class="buttons">
+        <a class="button main" href="#build">Build it for your Mac</a>
+        <a class="button" href="https://github.com/michaelsexton/VibeCheck">View the source</a>
+      </div>
+    </div>
+    <svg class="mascot" viewBox="110 170 804 720" role="img" aria-label="A blushing record wearing headphones, nodding along">
+      <defs>
+        <linearGradient id="face" x2="0" y2="1"><stop stop-color="#fff6dc"/><stop offset="1" stop-color="#ffe0b0"/></linearGradient>
+        <linearGradient id="cup" x2="0" y2="1"><stop stop-color="#ff8fa8"/><stop offset="1" stop-color="#f2557f"/></linearGradient>
+        <radialGradient id="blush"><stop stop-color="#ff6b8a" stop-opacity=".95"/><stop offset=".5" stop-color="#ff7c97" stop-opacity=".75"/><stop offset="1" stop-color="#ff8fa3" stop-opacity="0"/></radialGradient>
+      </defs>
+      <g class="head" fill="none" stroke-linecap="round">
+        <path d="M191 518A322 322 0 0 1 833 518" stroke="#fffdf8" stroke-width="48"/>
+        <circle cx="512" cy="548" r="282" fill="#3a2a52"/>
+        <g stroke="#6a5690" stroke-opacity=".55" stroke-width="5"><circle cx="512" cy="548" r="262"/><circle cx="512" cy="548" r="240"/><circle cx="512" cy="548" r="218"/></g>
+        <path d="M653 354A240 240 0 0 0 557 312M371 742A240 240 0 0 0 467 784" stroke="#fff" stroke-opacity=".3" stroke-width="20"/>
+        <circle cx="512" cy="548" r="196" fill="url(#face)"/>
+        <ellipse cx="400" cy="596" rx="70" ry="48" fill="url(#blush)"/><ellipse cx="624" cy="596" rx="70" ry="48" fill="url(#blush)"/>
+        <path d="M375 607l10-22m10 22l10-22m10 22l10-22M599 607l10-22m10 22l10-22m10 22l10-22" stroke="#e8446c" stroke-opacity=".8" stroke-width="7"/>
+        <g stroke="#3a2a52"><path d="M412 532A32 32 0 0 0 472 532M552 532A32 32 0 0 0 612 532" stroke-width="15"/>
+        <path d="M412 482Q434 462 458 462M612 482Q590 462 566 462" stroke-width="10"/><path d="M489 607Q509 634 535 603" stroke-width="13"/></g>
+        <g fill="url(#cup)"><rect x="150" y="444" width="100" height="208" rx="48"/><rect x="774" y="444" width="100" height="208" rx="48"/></g>
+        <g fill="#fff" fill-opacity=".45"><rect x="172" y="476" width="16" height="66" rx="8"/><rect x="796" y="476" width="16" height="66" rx="8"/></g>
+      </g>
+    </svg>
+  </div>
+</div></header>
+
+<main>
+<section class="band shot"><div class="in">
+  <img src="screenshot.webp" width="2000" height="1389" alt="A song's page in VibeCheck, with its waveform, key, vibe, instruments and songs that mix well">
+  <div class="facts">
+    <div><h3>Your files stay as they are</h3><p>VibeCheck reads your music folders and keeps what it learns in its own library.</p></div>
+    <div><h3>It listens on your Mac</h3><p>Songs are analyzed on your computer. Looking up artists online sends only names and the services' own IDs.</p></div>
+    <div><h3>It works while you're away</h3><p>Analysis runs when your Mac is plugged in and idle, and stops when you come back.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="keys"><div class="in two">
+  <svg id="wheel" viewBox="-250 -250 500 500" role="group" aria-label="Camelot wheel: choose a key to see which keys mix with it"></svg>
+  <div>
+    <h2>See what mixes well with any song</h2>
+    <p>Each song's page lists the ones to play after it: close in tempo, within 6%, and in a key that fits. Choose a key on the wheel to see which ones do.</p>
+    <ul class="matches" id="matches" aria-live="polite"></ul>
+  </div>
+</div></section>
+
+<section class="band vibes" id="vibes"><div class="in two">
+  <div>
+    <h2>Describe how a song feels</h2>
+    <p>Every song gets a place on seven scales, relative to the rest of your library. VibeCheck puts the ones that stand out into words, such as “Dark, calm, dreamy trip hop”.</p>
+    <p>Name a vibe of your own, give it a few example songs, and the app finds more like them. You can also filter your songs by vibe, tempo, key, genre and instruments, all at once.</p>
+  </div>
+  <div>
+    <div id="scales"></div>
+    <p class="small">An example, not a real song's results.</p>
+  </div>
+</div></section>
+
+<section class="band mix" id="vibemix"><div class="in">
+  <h2>Get from one song to another with VibeMix</h2>
+  <p>Put your example songs in order, and VibeMix fills the gaps with songs from your library, each close in tempo and key to the last. Export the result as an M3U8 playlist or rekordbox XML.</p>
+  <div class="steps" id="steps"></div>
+  <p class="small">An example route from 90 BPM in B major to 110 BPM in A minor. The dark bars are your songs; the five between are VibeMix's.</p>
+</div></section>
+
+<section class="band build" id="build"><div class="in two">
+  <div>
+    <h2>Build it for your Mac</h2>
+    <p>You need macOS 14 or later and the Xcode Command Line Tools. You don't need the full Xcode.</p>
+    <p>The models behind vibes and suggested genres are too large for the repository. The app works without them, minus those features, and the readme explains how to add them.</p>
+    <div class="buttons"><a class="button" href="https://github.com/michaelsexton/VibeCheck#readme">Read the readme</a></div>
+  </div>
+  <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/michaelsexton/VibeCheck.git
+cd VibeCheck
+scripts/build-app.sh
+open build/VibeCheck.app</code></pre>
+</div></section>
+</main>
+
+<footer><div class="in"><span>VibeCheck, by Michael Sexton</span><a href="https://github.com/michaelsexton/VibeCheck">GitHub</a></div></footer>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  // Same hues as the app: neighbors on the wheel have similar colors.
+  const names = {
+    A: ['A♭','E♭','B♭','F','C','G','D','A','E','B','F♯','D♭'].map(n => n + ' minor'),
+    B: ['B','F♯','D♭','A♭','E♭','B♭','F','C','G','D','A','E'].map(n => n + ' major'),
+  };
+  const tint = (n, strong) => `hsl(${(n - 1) * 30} ${strong ? '85% 74%' : '55% 91%'})`;
+  const wrap = n => (n + 11) % 12 + 1;
+  const point = (r, a) => [r * Math.sin(a), -r * Math.cos(a)].map(v => v.toFixed(1));
+  const keys = [];
+  for (const [side, inner, outer] of [['B', 162, 244], ['A', 80, 160]])
+    for (let n = 1; n <= 12; n++) {
+      const a = (n - .5) * Math.PI / 6, b = (n + .5) * Math.PI / 6;
+      keys.push({ n, side, id: n + side, mid: point((inner + outer) / 2, n * Math.PI / 6),
+        d: `M${point(outer, a)}A${outer} ${outer} 0 0 1 ${point(outer, b)}L${point(inner, b)}A${inner} ${inner} 0 0 0 ${point(inner, a)}Z` });
+    }
+  $('wheel').innerHTML = keys.map(k => `<g role="button" tabindex="0" data-id="${k.id}" aria-label="${k.id}, ${names[k.side][k.n - 1]}">
+    <path d="${k.d}"/><text x="${k.mid[0]}" y="${k.mid[1]}">${k.id}</text></g>`).join('');
+
+  const choose = id => {
+    const n = parseInt(id), side = id.slice(-1), other = side === 'A' ? 'B' : 'A';
+    const fits = [[n, side, 'Same key'], [n, other, side === 'A' ? 'Relative major' : 'Relative minor'],
+                  [wrap(n + 1), side, 'One step up'], [wrap(n - 1), side, 'One step down']];
+    const ids = fits.map(f => f[0] + f[1]);
+    for (const g of $('wheel').children) {
+      const mine = g.dataset.id === id;
+      g.setAttribute('aria-pressed', mine);
+      g.querySelector('path').style.fill = mine ? 'var(--plum)' : tint(parseInt(g.dataset.id), ids.includes(g.dataset.id));
+      g.querySelector('text').style.fill = mine ? '#fff' : '';
+    }
+    $('matches').innerHTML = fits.map(([m, s, why]) =>
+      `<li><span class="chip" style="background:${tint(m, true)}">${m}${s}</span><span>${names[s][m - 1]}</span><span>${why}</span></li>`).join('');
+  };
+  $('wheel').onclick = e => { const g = e.target.closest('g'); if (g) choose(g.dataset.id); };
+  $('wheel').onkeydown = e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const g = e.target.closest('g');
+    if (g) { e.preventDefault(); choose(g.dataset.id); }
+  };
+  choose('10A');
+
+  $('scales').innerHTML = [['Bright','Dark',84],['Calm','Intense',18],['Punchy','Dreamy',88],['Relaxed','Tense',42],
+    ['Sad','Hyped',35],['Electronic','Live',30],['','Groovy',57]]
+    .map(([a, b, at]) => `<div class="scale"><span>${a}</span><div class="track"><i style="left:${at}%"></i></div><span>${b}</span></div>`).join('');
+
+  $('steps').innerHTML = [[90,'1B'],[93,'12B'],[96,'11B'],[100,'10B'],[103,'9B'],[106,'8B'],[110,'8A']]
+    .map(([bpm, key], i, all) => `<div class="${i % (all.length - 1) ? '' : 'mine'}" style="height:${40 + (bpm - 90) * 3}%">${bpm}<small>${key}</small></div>`).join('');
+}
+</script>
+</body>
+</html>
