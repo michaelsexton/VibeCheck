@@ -13,6 +13,7 @@ struct SongDetail: View {
     let showArtist: (ArtistEntry.ID) -> Void
 
     @AppStorage("mixHalfAndDouble") private var halfAndDouble = false
+    @AppStorage("mixRelatedGenres") private var relatedGenres = false
     @State private var found = LibraryModel.Companions()
     @State private var songs: SongReport?
     @State private var artists: SimilarityReport?
@@ -92,6 +93,10 @@ struct SongDetail: View {
                 Button(track.artist) { showArtist(ArtistName.normalize(track.primaryArtist)) }.buttonStyle(TintedLink()).font(.title3)
                 let about = [track.album, track.year.map(String.init), track.genre, time(track.duration)].compactMap { $0 }
                 Text(about.joined(separator: ", ")).foregroundStyle(.secondary)
+                if !track.suggestedGenres.isEmpty {
+                    Text("Sounds like \(track.suggestedGenres.joined(separator: ", "))").foregroundStyle(.secondary).textSelection(.enabled)
+                        .help("A guess from the sound, because the song \(track.genre == nil ? "has no genre tag" : "is only tagged “\(track.genre!)”"). The file isn’t changed.")
+                }
                 OwnershipTag(isOwned: true).padding(.top, 4)
             }
             Spacer()
@@ -108,15 +113,16 @@ struct SongDetail: View {
             HStack {
                 heading("Vibe")
                 Spacer()
+                VibeCheckButton(subject: .song, songs: [track.id])
                 AddToVibeMenu(songs: [track.id], library: library).fixedSize()
             }
-            if let summary = library.vibes.summary(of: id, genre: track.genre) {
+            if let summary = library.vibes.summary(of: id, genre: track.bestGenre) {
                 Text(summary).foregroundStyle(.secondary).textSelection(.enabled).help("Compared with the rest of your library")
             } else if library.vibes.contains(id) {
                 Text("This compares songs with each other, so it needs at least \(VibeIndex.minimumSongs) that have been heard.").foregroundStyle(.secondary)
             } else {
                 Text(!library.canHearVibes ? "This copy of the app was built without the model that hears vibes."
-                     : track.needsVibe ? "Waiting for this song to be heard, which happens while your Mac is plugged in and idle. Playing it moves it up the queue."
+                     : track.needsVibe ? "Waiting for this song to be heard, which happens while your Mac is plugged in and idle, or now if you vibe check it."
                      : "This song’s vibe couldn’t be worked out.").foregroundStyle(.secondary)
             }
         }
@@ -131,18 +137,20 @@ struct SongDetail: View {
                     .foregroundStyle(.secondary).textSelection(.enabled)
                     .help("Recognized from the sound. Synths and samples can pass for real instruments, and quiet ones can be missed.")
             } else {
-                Text(track.needsInstruments ? "Waiting for this song to be listened to, which happens while your Mac is plugged in and idle. Playing it moves it up the queue."
+                Text(track.needsInstruments ? "Waiting for this song to be listened to, which happens while your Mac is plugged in and idle, or now if you vibe check it."
                      : "This song’s instruments couldn’t be worked out.").foregroundStyle(.secondary)
             }
         }
     }
 
     private func mixing(_ track: Track) -> some View {
-        let matches = found.matches
+        let matches = relatedGenres ? found.matches.filter { (found.genres[$0.id]?.closeness ?? .distant) < .distant } : found.matches
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 heading("Mixes well")
                 Spacer()
+                Toggle("Related genres only", isOn: $relatedGenres).toggleStyle(.checkbox)
+                    .help("Leaves out songs in distant genres, and those whose genre isn’t known")
                 Toggle("Include half and double time", isOn: $halfAndDouble).toggleStyle(.checkbox)
             }
             if let whole = track.mixing(at: nil, preferTags: library.preferTags), let end = track.mixing(at: track.ending, preferTags: library.preferTags) {
@@ -151,18 +159,21 @@ struct SongDetail: View {
                      + "\(number(end.bpm * (1 - MixMatch.tempoRange)))–\(number(end.bpm * (1 + MixMatch.tempoRange))) BPM (±6%), in \(mixableKeys(end.key))")
                     .foregroundStyle(.secondary)
                 if matches.isEmpty {
-                    Text("Nothing in your library is in this range.").foregroundStyle(.secondary)
+                    Text(found.matches.isEmpty ? "Nothing in your library is in this range." : "None of the \(found.matches.count) songs in this range are known to be in a related genre.").foregroundStyle(.secondary)
                 }
-                ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
-                    SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
-                            note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), tempo: tempoLabel(match),
-                            open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
+                // Hundreds of songs can match, so only the rows on screen are made.
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(showAllMatches ? matches : Array(matches.prefix(12))) { match in
+                        SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
+                                note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: match.tempoLabel,
+                                open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
+                    }
                 }
                 if matches.count > 12 {
                     Button(showAllMatches ? "Show Fewer" : "Show All \(matches.count)") { showAllMatches.toggle() }.buttonStyle(TintedLink())
                 }
             } else {
-                Text(track.needsAnalysis ? "Waiting for this song’s BPM and key to be found, which happens while your Mac is plugged in and idle. Playing it moves it up the queue." : "This song has no known BPM or key.")
+                Text(track.needsAnalysis ? "Waiting for this song’s BPM and key to be found, which happens while your Mac is plugged in and idle, or now if you vibe check it." : "This song has no known BPM or key.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -235,13 +246,17 @@ struct SongDetail: View {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    private func tempoLabel(_ match: MixMatch) -> String {
-        let change = match.tempoChange.formatted(.percent.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))
-        return match.isHalfOrDouble ? "\(change), half/double" : change
+}
+
+extension MixMatch {
+    /// Such as "+2.5%".
+    var tempoLabel: String {
+        let change = tempoChange.formatted(.percent.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false)))
+        return isHalfOrDouble ? "\(change), half/double" : change
     }
 }
 
-private struct SongRow: View {
+struct SongRow: View {
     let track: Track
     let preferTags: Bool
     let playing: Bool
@@ -250,8 +265,11 @@ private struct SongRow: View {
     var starts: String?
     /// How its vibe compares with the page's song.
     var vibe: String?
+    /// How its genre compares.
+    var genre: GenreMatch?
     let tempo: String?
-    let open: () -> Void
+    /// Nil in lists that open songs with a double-click instead.
+    var open: (() -> Void)?
     let play: () -> Void
 
     var body: some View {
@@ -259,31 +277,41 @@ private struct SongRow: View {
             Button(action: play) { Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 16) }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .accessibilityLabel(playing ? "Pause \(track.title)" : "Play \(track.title)")
-            Button(action: open) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(track.title).lineLimit(1)
-                        Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(note)
-                        if let starts { Text(starts).help("Matched by how it starts, which isn’t the BPM or key it has most of the time") }
-                        if let vibe { Text(vibe).help(vibe) }
-                    }
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 175, alignment: .leading)
-                    HStack(spacing: 6) {
-                        BPMCell(track: track, preferTags: preferTags)
-                        if let tempo { Text(tempo).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
-                    }
-                    .frame(width: 130, alignment: .leading)
-                    KeyCell(track: track, preferTags: preferTags).frame(width: 125, alignment: .leading)
-                }
-                .contentShape(Rectangle())
+            if let open {
+                Button(action: open) { details }.buttonStyle(.plain).help("Show song info")
+            } else {
+                details
             }
-            .buttonStyle(.plain).help("Show song info")
         }
         .padding(.vertical, 2)
+    }
+
+    private var details: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title).lineLimit(1)
+                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(note)
+                if let starts { Text(starts).help("\(starts). Songs are matched by how they start and end, which can differ from the BPM or key they have most of the time.") }
+                if let vibe { Text(vibe).help(vibe) }
+                if let genre {
+                    let names = genre.genres.joined(separator: ", ")
+                    Text("\(genre.closeness.label): \(names)")
+                        .help(names + (genre.source.explanation.map { ", \($0)" } ?? ""))
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 175, alignment: .leading)
+            HStack(spacing: 6) {
+                BPMCell(track: track, preferTags: preferTags)
+                if let tempo { Text(tempo).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .frame(width: 130, alignment: .leading)
+            KeyCell(track: track, preferTags: preferTags).frame(width: 125, alignment: .leading)
+        }
+        .contentShape(Rectangle())
     }
 }
 

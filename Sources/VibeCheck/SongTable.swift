@@ -11,6 +11,8 @@ struct SongTable: NSViewRepresentable {
     let preferTags: Bool
     @Binding var sortOrder: [TrackComparator]
     @Binding var selection: Set<Track.ID>
+    /// Whether the keyboard starts out in the table rather than in a text field near it.
+    var takesFocus = false
     let open: (Track.ID) -> Void
     /// The menu for these songs.
     let menu: (Set<Track.ID>) -> [NSMenuItem]
@@ -43,6 +45,7 @@ struct SongTable: NSViewRepresentable {
         table.target = coordinator
         table.doubleAction = #selector(Coordinator.openClicked)
         table.openSelected = { [weak coordinator] in coordinator?.openSelected() }
+        table.takesFocus = takesFocus
         table.menu = NSMenu()
         table.menu?.delegate = coordinator
         table.setAccessibilityLabel("Songs")
@@ -156,6 +159,19 @@ struct SongTable: NSViewRepresentable {
 }
 
 private final class SongTableView: NSTableView {
+    var takesFocus = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard takesFocus, let window else { return }
+        if !window.isVisible { window.initialFirstResponder = self }
+        // A list that the user is moving through, such as the sidebar, keeps it.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, window.firstResponder === window || window.firstResponder is NSText else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
     var openSelected: () -> Void = {}
 
     override func keyDown(with event: NSEvent) {
@@ -199,7 +215,12 @@ private final class SongCell: NSTableCellView {
         case .title: text(song.title)
         case .artist: text(song.artist)
         case .album: text(song.album ?? "")
-        case .genre: text(song.genre ?? "")
+        case .genre:
+            let guess = song.suggestedGenres
+            guard !guess.isEmpty else { return text(song.genre ?? "") }
+            // The question mark is the same as for a key that isn't certain.
+            label.textColor = .secondaryLabelColor
+            text("\(guess[0]) ?", help: "Sounds like \(guess.joined(separator: ", ")). " + (song.genre.map { "It’s tagged “\($0)”." } ?? "It has no genre tag."))
         case .duration:
             label.font = Self.digits
             label.textColor = .secondaryLabelColor

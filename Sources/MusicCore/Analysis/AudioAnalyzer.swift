@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 public struct AudioAnalysis: Sendable, Equatable {
@@ -31,19 +30,20 @@ public enum AudioAnalyzer {
         guard samples.count > Int(sampleRate * 5) else { throw AnalysisError.tooShort }
         guard let whole = leveled(samples) else { return AudioAnalysis(bpm: nil, bpmConfidence: 0, key: nil, keyConfidence: 0) }
         let spare = max(0, samples.count - Int(middle * sampleRate))
-        let tempo = (spare == 0 ? whole : leveled(Array(samples[spare / 2..<samples.count - (spare - spare / 2)])))
-            .flatMap { TempoDetector.detect($0, sampleRate: sampleRate) }
         let notes = try KeyDetector.Notes(whole, sampleRate: sampleRate)
         let key = notes.flatMap { $0.scores(0..<$0.count) }.map(KeyDetector.result)
         try Task.checkCancellation()
-        let sections = SectionFinder.find(in: whole, notes: notes).counted(like: tempo?.bpm)
+        let found = SectionFinder.find(in: whole, notes: notes)
+        let tempo = (spare == 0 ? whole : leveled(Array(samples[spare / 2..<samples.count - (spare - spare / 2)])))
+            .flatMap { TempoDetector.detect($0, sampleRate: sampleRate, sections: found.main?.bpm) }
+        let sections = found.counted(like: tempo?.bpm)
         return AudioAnalysis(bpm: tempo?.bpm, bpmConfidence: tempo?.confidence ?? 0, key: key?.key, keyConfidence: key?.confidence ?? 0,
                              opening: sections.opening, ending: sections.ending)
     }
 
     /// Makes quiet and loud masters equally loud, so thresholds behave the same for both. Nil for silence.
     static func leveled(_ samples: [Float]) -> [Float]? {
-        let rms = vDSP.rootMeanSquare(samples)
-        return rms > 1e-5 ? vDSP.multiply(0.1 / rms, samples) : nil
+        let rms = Math.rootMeanSquare(samples[...])
+        return rms > 1e-5 ? Math.multiply(0.1 / rms, samples) : nil
     }
 }

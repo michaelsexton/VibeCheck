@@ -1,17 +1,12 @@
-import AVFoundation
+import Foundation
 
 public enum TagReader {
     /// Reads tags, falling back to an `Artist - Title` filename.
     public static func read(_ file: FolderScanner.File) async -> Track {
         let url = URL(fileURLWithPath: file.path)
-        var tags = Tags()
-        let asset = AVURLAsset(url: url)
-        let duration = (try? await asset.load(.duration).seconds) ?? 0
-        if url.pathExtension.lowercased() == "flac" {
-            tags = Tags(vorbis: (try? FLACComments.read(url)) ?? [:])
-        } else if let items = try? await asset.load(.metadata) {
-            for item in items { await tags.absorb(item) }
-        }
+        let source = FileTags(url)
+        let duration = await source.duration()
+        let tags = url.pathExtension.lowercased() == "flac" ? Tags(vorbis: (try? FLACComments.read(url)) ?? [:]) : await source.tags()
 
         let stem = url.deletingPathExtension().lastPathComponent
         let parts = stem.components(separatedBy: " - ")
@@ -20,16 +15,12 @@ public enum TagReader {
         return Track(path: file.path, fileSize: file.size, modified: file.modified,
                      title: title, artist: artist, albumArtist: tags.albumArtist, album: tags.album,
                      genre: tags.genre, year: tags.year, trackNumber: tags.trackNumber,
-                     duration: duration.isFinite ? duration : 0, artistMBID: tags.artistMBID,
+                     duration: duration, artistMBID: tags.artistMBID,
                      taggedBPM: tags.bpm, taggedKey: tags.key)
     }
 
     public static func artwork(for url: URL) async -> Data? {
-        guard let items = try? await AVURLAsset(url: url).load(.metadata) else { return nil }
-        for item in items where item.commonKey == .commonKeyArtwork {
-            if let data = try? await item.load(.dataValue) { return data }
-        }
-        return nil
+        await FileTags(url).artwork()
     }
 }
 
@@ -54,49 +45,6 @@ struct Tags {
         artistMBID = Self.mbid(c["MUSICBRAINZ_ALBUMARTISTID"] ?? c["MUSICBRAINZ_ARTISTID"])
     }
 
-    mutating func absorb(_ item: AVMetadataItem) async {
-        if let id = item.identifier {
-            switch id {
-            case .iTunesMetadataTrackNumber:
-                // Binary atom: two reserved bytes, then a big-endian track number.
-                if let data = try? await item.load(.dataValue), data.count >= 4 {
-                    let bytes = [UInt8](data)
-                    trackNumber = Int(bytes[2]) << 8 | Int(bytes[3])
-                }
-                return
-            case .iTunesMetadataBeatsPerMin:
-                if let n = try? await item.load(.numberValue)?.doubleValue { bpm = Self.tempo("\(n)") }
-                return
-            default: break
-            }
-        }
-        guard let raw = try? await item.load(.stringValue) else { return }
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-
-        switch item.commonKey {
-        case .commonKeyTitle: title = title ?? text; return
-        case .commonKeyArtist: artist = artist ?? text; return
-        case .commonKeyAlbumName: album = album ?? text; return
-        default: break
-        }
-        switch item.identifier {
-        case .id3MetadataBand, .iTunesMetadataAlbumArtist: albumArtist = text
-        case .id3MetadataTrackNumber: trackNumber = Self.leadingInt(text)
-        case .id3MetadataRecordingTime, .id3MetadataYear, .iTunesMetadataReleaseDate: year = year ?? Self.year(text)
-        case .id3MetadataContentType, .iTunesMetadataUserGenre, .iTunesMetadataPredefinedGenre: genre = genre ?? text
-        case .id3MetadataBeatsPerMinute: bpm = Self.tempo(text)
-        case .id3MetadataInitialKey: key = MusicalKey(parsing: text)
-        default:
-            // Free-form tags: the name is in the key (MP4) or an attribute (ID3 TXXX).
-            let info = (try? await item.load(.extraAttributes))?[.info] as? String
-            let name = (info ?? item.identifier?.rawValue.removingPercentEncoding ?? "").lowercased()
-            if name.hasSuffix("initialkey") { key = key ?? MusicalKey(parsing: text) }
-            if name.hasSuffix("musicbrainz artist id") { artistMBID = artistMBID ?? Self.mbid(text) }
-            if name.hasSuffix("musicbrainz album artist id") { artistMBID = Self.mbid(text) ?? artistMBID }
-        }
-    }
-
     static func leadingInt(_ text: String?) -> Int? { text.flatMap { Int($0.prefix { $0.isNumber }) } }
     static func year(_ text: String?) -> Int? { leadingInt(text).flatMap { (1000...2999).contains($0) ? $0 : nil } }
     static func tempo(_ text: String?) -> Double? {
@@ -107,7 +55,7 @@ struct Tags {
     }
 }
 
-/// Minimal FLAC tag parser; AVFoundation exposes few of a FLAC file's comments.
+/// Minimal FLAC tag parser; Apple's AVFoundation exposes few of a FLAC file's comments.
 enum FLACComments {
     static func read(_ url: URL) throws -> [String: String] {
         let file = try FileHandle(forReadingFrom: url)

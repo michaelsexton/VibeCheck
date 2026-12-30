@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 /// Where a song's tempo and key change, and what its waveform looks like.
@@ -32,15 +31,21 @@ public struct SongSections: Codable, Equatable, Sendable {
     var opening: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.first?.bpm : nil, key: keys.count > 1 ? keys.first?.key : nil) }
     var ending: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.last?.bpm : nil, key: keys.count > 1 ? keys.last?.key : nil) }
 
-    /// Counts tempos in half or double time if that is closer to the song's known BPM. A song that keeps one
-    /// tempo simply has the known one, as that was heard in much more than a short window at a time.
-    public func counted(like bpm: Double?) -> SongSections {
+    /// The tempo that most of the song has.
+    var main: Tempo? {
         let ends = tempos.dropFirst().map(\.start) + [duration]
-        guard let bpm, let main = zip(tempos, ends).max(by: { $0.1 - $0.0.start < $1.1 - $1.0.start })?.0.bpm else { return self }
-        let factor = tempos.count == 1 ? bpm / main : pow(2, log2(bpm / main).rounded())
+        return zip(tempos, ends).max { $0.1 - $0.0.start < $1.1 - $1.0.start }?.0
+    }
+
+    /// Counts tempos the way the song's known BPM is: in half or double time, or by the beat where it was mistaken for
+    /// a dotted rhythm. A song that keeps its tempo has just that BPM.
+    public func counted(like bpm: Double?) -> SongSections {
+        guard let bpm, let main = main?.bpm else { return self }
+        let ratio = [1, TempoDetector.dotted, 1 / TempoDetector.dotted].first { TempoDetector.isSame(main * $0, bpm) } ?? 1
+        let factor = ratio * pow(2, log2(bpm / (main * ratio)).rounded())
         var result = self
         for i in tempos.indices {
-            result.tempos[i].bpm *= factor
+            result.tempos[i].bpm = tempos.count == 1 ? bpm : TempoDetector.rounded(tempos[i].bpm * factor)
             result.tempos[i].slowest *= factor
             result.tempos[i].fastest *= factor
         }
@@ -93,7 +98,7 @@ public enum SectionFinder {
     }
 
     static func waveform(_ samples: [Float], bars: Int = 300) -> [UInt8] {
-        let levels = (0..<bars).map { i in vDSP.rootMeanSquare(samples[samples.count * i / bars..<samples.count * (i + 1) / bars]) }
+        let levels = (0..<bars).map { i in Math.rootMeanSquare(samples[samples.count * i / bars..<samples.count * (i + 1) / bars]) }
         guard let loudest = levels.max(), loudest > 1e-5 else { return levels.map { _ in 0 } }
         return levels.map { UInt8($0 / loudest * 255) }
     }
@@ -160,7 +165,7 @@ public enum SectionFinder {
         let perSecond = rate / Double(TempoDetector.hop)
         let width = min(onsets.count, Int(window * perSecond)), stride = Int(step * perSecond)
         let rhythms = Swift.stride(from: 0, through: onsets.count - width, by: stride).map { start -> TempoDetector.Rhythm? in
-            let part = Array(onsets[start..<start + width]), mean = vDSP.mean(part)
+            let part = Array(onsets[start..<start + width]), mean = Math.mean(part)
             return TempoDetector.Rhythm(part.map { $0 - mean }, fps: perSecond)
         }
         // 1% apart.

@@ -9,6 +9,11 @@ struct VibeDetail: View {
     let showSong: (Track.ID) -> Void
     @State private var selection: Set<Track.ID> = []
     @State private var matches: [Track] = []
+    @State private var mix: VibeMix?
+    @State private var isPicking = false
+    /// Picks that nothing else could take the place of.
+    @State private var unswappable: Set<Track.ID> = []
+    @AppStorage("mixHalfAndDouble") private var halfAndDouble = false
 
     var body: some View {
         let examples = vibe.examples.compactMap(library.track)
@@ -20,7 +25,10 @@ struct VibeDetail: View {
                     Text(examples.count == 1 ? "1 example song" : "\(examples.count) example songs").foregroundStyle(.secondary)
                 }
                 Spacer()
-                ExportVibeMenu(vibe: vibe, library: library).fixedSize().help("Saves the example songs and the ones like them as a playlist")
+                Toggle("VibeMix", isOn: Binding(get: { isMix }, set: { library.setMix($0, for: vibe.id) })).toggleStyle(.switch)
+                    .help("Picks songs that lead into the first example, from each to the next and on from the last, by tempo, key, vibe and genre")
+                ExportVibeMenu(vibe: vibe, library: library).fixedSize()
+                    .help(isMix ? "Saves the example songs as a playlist, with the songs that lead from one to the next in between" : "Saves the example songs and the ones like them as a playlist")
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
@@ -33,14 +41,32 @@ struct VibeDetail: View {
                         ForEach(examples) { track in
                             row(track, "minus.circle", "Remove from this vibe") { library.remove([track.id], from: vibe.id) }
                         }
+                        .onMove { library.moveExamples(examples.map(\.id), from: $0, to: $1, in: vibe.id) }
                     }
-                    Section("More like these") {
-                        if matches.isEmpty {
-                            Text(examples.contains(where: \.needsVibe) ? "Waiting for the example songs to be heard, which happens while your Mac is plugged in and idle." : "No other songs to compare yet.")
-                                .foregroundStyle(.secondary)
+                    Section {
+                        if isMix { mixed } else {
+                            if matches.isEmpty {
+                                Text(examples.contains(where: \.needsVibe) ? "Waiting for the example songs to be heard, which happens while your Mac is plugged in and idle." : "No other songs to compare yet.")
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(matches) { track in
+                                row(track, "plus.circle", "Add as an example") { library.add([track.id], to: vibe.id) }
+                            }
                         }
-                        ForEach(matches) { track in
-                            row(track, "plus.circle", "Add as an example") { library.add([track.id], to: vibe.id) }
+                    } header: {
+                        HStack {
+                            Text("More like these")
+                            Spacer()
+                            if isMix {
+                                if isPicking { ProgressView().controlSize(.small) }
+                                Group {
+                                    Button("Try other songs", systemImage: "shuffle") { pick(.others) }.disabled(mix?.picks.isEmpty != false)
+                                        .help("Replaces these with the next best songs that haven’t been shown yet")
+                                    Button("Refresh", systemImage: "arrow.clockwise") { pick(.refresh) }
+                                        .help("Goes back to the best songs, counting those analyzed since these were picked")
+                                }
+                                .buttonStyle(.borderless).disabled(isPicking)
+                            }
                         }
                     }
                 }
@@ -50,7 +76,7 @@ struct VibeDetail: View {
                         Button("Play") { player.play(track, in: songs) }
                     }
                     if !ids.isEmpty {
-                        if !ids.isSubset(of: vibe.examples) { Button("Add as Example") { library.add(ids, to: vibe.id) } }
+                        if !ids.isSubset(of: vibe.examples) { Button("Add as Example") { add(ids) } }
                         if !ids.isDisjoint(with: vibe.examples) { Button("Remove From This Vibe") { library.remove(ids, from: vibe.id) } }
                     }
                 } primaryAction: { ids in
@@ -62,12 +88,122 @@ struct VibeDetail: View {
             let found = await library.matches(for: vibe)
             if !Task.isCancelled { matches = found }
         }
+        .task(id: isMix ? library.mixVersion(for: vibe, halfAndDouble: halfAndDouble) : nil) {
+            guard isMix else { return }
+            let made = await library.mix(for: vibe, halfAndDouble: halfAndDouble)
+            if !Task.isCancelled { (mix, unswappable) = (made, []) }
+        }
         .navigationTitle(vibe.name)
         .navigationSubtitle("Vibe")
     }
 
-    /// Everything listed, in order.
-    private var songs: [Track] { vibe.examples.compactMap(library.track) + matches }
+    private func pick(_ change: LibraryModel.MixChange) {
+        isPicking = true
+        Task {
+            mix = await library.mix(for: vibe, halfAndDouble: halfAndDouble, change)
+            unswappable = []
+            isPicking = false
+        }
+    }
+
+    private func add(_ ids: Set<Track.ID>) { library.add(ids, to: vibe.id, in: isMix ? mix ?? VibeMix() : VibeMix()) }
+
+    private func swap(_ id: Track.ID) {
+        isPicking = true
+        Task {
+            if let swapped = await library.swap(id, in: vibe, halfAndDouble: halfAndDouble) {
+                mix = swapped
+                // Other songs may fit now that their neighbor has changed.
+                unswappable = []
+            } else {
+                unswappable.insert(id)
+            }
+            isPicking = false
+        }
+    }
+
+    private var isMix: Bool { vibe.isMix == true }
+
+    /// The songs that lead into the first example, from each to the next, and on from the last.
+    @ViewBuilder private var mixed: some View {
+        if let mix {
+            if !mix.unplaced.isEmpty {
+                HStack {
+                    Text("\(mix.unplaced.map(\.title).formatted(.list(type: .and))) can’t be mixed without a BPM and key.").foregroundStyle(.secondary).lineLimit(2)
+                    Spacer()
+                    VibeCheckButton(subject: .song, songs: mix.unplaced.map(\.id), title: mix.unplaced.count == 1 ? nil : "Vibe Check these Songs")
+                }
+                .selectionDisabled()
+            }
+            if let first = mix.first {
+                caption("Before \(place(first, at: first.opening))", mix.previous.isEmpty ? "Nothing in your library leads into this" : nil)
+                ForEach(mix.previous) { mixedRow($0, beside: first) }
+            }
+            ForEach(mix.gaps) { gap in
+                caption("From \(place(gap.from, at: gap.from.ending)) to \(place(gap.to, at: gap.to.opening))",
+                        gap.steps.map { $0.isEmpty ? "These already mix" : nil } ?? "Nothing in your library fills this gap")
+                ForEach(Array((gap.steps ?? []).enumerated()), id: \.element.id) { i, step in
+                    mixedRow(step, beside: i == 0 ? gap.from : gap.steps![i - 1].track)
+                }
+            }
+            if let last = mix.last {
+                caption("After \(place(last, at: last.ending))", mix.next.isEmpty ? "Nothing in your library mixes with this" : nil)
+                ForEach(mix.next) { mixedRow($0, beside: last) }
+            }
+        } else {
+            HStack { ProgressView().controlSize(.small); Text("Mixing…").foregroundStyle(.secondary) }
+        }
+    }
+
+    private func caption(_ text: String, _ note: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(text).font(.callout.weight(.medium)).lineLimit(1).help(text)
+            if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+        }
+        .padding(.top, 8).selectionDisabled()
+    }
+
+    /// Such as "Dreamin' (102 BPM, 10A)", with the BPM and key it starts or ends with.
+    private func place(_ track: Track, at edge: SongEdge?) -> String {
+        guard let place = track.mixing(at: edge, preferTags: library.preferTags) else { return track.title }
+        return "\(track.title) (\(place.bpm.formatted(.number.precision(.fractionLength(0...1)))) BPM, \(place.key.camelot))"
+    }
+
+    /// How a song starts and ends where that isn't the BPM or key shown, since that is what it's mixed by.
+    private func edges(_ step: VibeMix.Step) -> String? {
+        let track = step.track
+        guard let whole = track.mixing(at: nil, preferTags: library.preferTags) else { return nil }
+        func place(_ edge: SongEdge?) -> String? {
+            guard let edge, let own = track.mixing(at: edge, preferTags: library.preferTags) else { return nil }
+            let parts = [own.bpm == whole.bpm ? nil : "at \(own.bpm.formatted(.number.precision(.fractionLength(0...1)))) BPM",
+                         own.key == whole.key ? nil : "in \(own.key.camelot)"].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
+        }
+        let text = [place(track.opening).map { "starts \($0)" }, place(track.ending).map { "ends \($0)" }].compactMap { $0 }.joined(separator: ", ")
+        return text.isEmpty ? nil : text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// `neighbor` is the song it is compared with.
+    private func mixedRow(_ step: VibeMix.Step, beside neighbor: Track) -> some View {
+        HStack(spacing: 12) {
+            SongRow(track: step.track, preferTags: library.preferTags, playing: player.track?.id == step.id && player.isPlaying,
+                    note: step.match.relation.label, starts: edges(step), vibe: library.vibes.comparison(of: step.id, with: neighbor.id),
+                    genre: step.genre, tempo: step.match.tempoLabel, play: { player.toggle(step.track, in: songs) })
+            Button { swap(step.id) } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.title3) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).disabled(isPicking || unswappable.contains(step.id))
+                .help(unswappable.contains(step.id) ? "No other song in your library fits here" : "Swap this song for the next best one that fits here")
+                .accessibilityLabel("Swap for another song: \(step.track.title)")
+            Button { add([step.id]) } label: { Image(systemName: "plus.circle").font(.title3) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Add as an example, in this place").accessibilityLabel("Add as an example: \(step.track.title)")
+        }
+        .tag(step.id)
+    }
+
+    /// What next and previous go through: everything listed, in the order it would be mixed.
+    private var songs: [Track] {
+        if isMix, let mix { return mix.previous.map(\.track) + mix.songs + mix.next.map(\.track) }
+        return vibe.examples.compactMap(library.track) + matches
+    }
 
     private func row(_ track: Track, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {

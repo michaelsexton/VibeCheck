@@ -1,4 +1,4 @@
-import Accelerate
+import Foundation
 
 /// Finds the key by listening for the patterns of notes that small neural networks have learned to tell
 /// apart; see README for how they were trained and `KeyNetwork` for how they work.
@@ -26,7 +26,7 @@ enum KeyDetector {
             guard !range.isEmpty else { return nil }
             let size = KeyNetwork.all.count * KeyNetwork.heard
             func sum(_ moment: Int) -> ArraySlice<Float> { sums[moment * size..<(moment + 1) * size] }
-            let mean = vDSP.divide(vDSP.subtract(sum(range.upperBound), sum(range.lowerBound)), Float(range.count))
+            let mean = Math.divide(Math.subtract(sum(range.upperBound), sum(range.lowerBound)), Float(range.count))
             guard loud[range.upperBound] > loud[range.lowerBound] else { return nil }
             var scores = [Double](repeating: 0, count: 24)
             for (i, network) in KeyNetwork.all.enumerated() {
@@ -53,7 +53,7 @@ enum KeyDetector {
                 try Task.checkCancellation()
                 fft.magnitudes(of: samples, at: start, into: &mags)
                 spectra += mags[0..<kept]
-                let loudest = vDSP.maximum(mags[low...high])
+                let loudest = Math.maximum(mags[low...high])
                 loud.append(loud[loud.count - 1] + (loudest > 0.5 ? 1 : 0))
                 guard loudest > 0.5 else { continue }
                 for i in low...high where mags[i] > loudest * 0.01 && mags[i] > mags[i - 1] && mags[i] >= mags[i + 1] {
@@ -77,7 +77,7 @@ enum KeyDetector {
             for i in 0..<count {
                 try Task.checkCancellation()
                 let around = [i > 0 ? moments[i - 1] : silence, moments[i], i + 1 < count ? moments[i + 1] : silence]
-                vDSP.add(total, KeyNetwork.all.flatMap { $0.hear(around) }, result: &total)
+                Math.add(KeyNetwork.all.flatMap { $0.hear(around) }, to: &total)
                 sums += total
             }
         }
@@ -102,7 +102,7 @@ enum KeyDetector {
             }
             let reach = 18
             let padded = [Float](repeating: levels[0], count: reach) + levels + [Float](repeating: levels[levels.count - 1], count: reach)
-            let around = vDSP.slidingWindowSum(padded, usingWindowLength: 2 * reach + 1)
+            let around = Math.slidingSum(padded, length: 2 * reach + 1)
             return zip(levels, around).map { max(0, $0 - $1 / Float(2 * reach + 1)) }
         }
     }

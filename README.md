@@ -45,11 +45,13 @@ Camelot wheel, so keys that mix well have similar colors.
 
 ## Idle work
 
-BPM, key, instruments and vibe are worked out only while the app is open, the Mac is plugged in and nobody has used
+BPM, key, instruments, vibe and suggested genres are worked out only while the app is open, the Mac is plugged in and nobody has used
 it for five minutes (or its display is asleep). Work stops within a couple of seconds when someone
 returns. Examples in My Vibes come first, then songs you've played, then songs done before whose files
-have changed; these get all of it before any others. Next are songs by artists you've played,
-then the rest in a fixed shuffle. Settings can leave out the vibes of those last two groups.
+have changed. Next are songs by artists you've played, then the rest in a fixed shuffle; Settings can leave out the
+vibes and genres of those last two groups. Each song gets everything it still needs in one go (`SongChecker`). From scratch that is about
+3.5 songs a second on an M4. While songs are waiting and the Mac is plugged in, the app keeps it from going to
+sleep by itself, though not its display.
 
 Suggested songs and artists you don't have open a page of their own, tagged "Not in library", with details from
 MusicBrainz and Deezer and links to hear or buy them. "Open in" leads to the exact page;
@@ -68,6 +70,11 @@ semitones: 89% of the tempo changes were found, usually within four seconds, and
 within eight. Untouched, about 7% of those songs were said to change key and one tempo ("Welcome to the Jungle",
 which does). It would rather miss a change than invent one, and sections under 16 seconds are left out.
 
+A song's BPM comes from its middle as a whole, and is checked against the graph, which judges 16 seconds at a time. They used to disagree in
+about one song in eight, mostly by 4:3, because rhythms that repeat every three quarters of a beat pass for the beat. Of 27 such songs
+with a tempo on AcousticBrainz, the one without the 4:3 was right for 24, so that is now used for both. In other cases the graph's is. On 450
+other songs this changed 8% of BPMs; of the 16 where AcousticBrainz agrees with only one, it was the new one for 12.
+
 ## Instruments
 
 The song page lists the instruments that stand out: vocals, guitar, piano, electric piano, organ, synth,
@@ -81,29 +88,55 @@ left out because synth bass is mistaken for it, and drums because nearly every s
 
 ## Vibe
 
-Each song is placed on three scales: bright to dark, calm to intense, and groovy to dreamy. Places
-are relative to your library, so they shift as it grows, and need at least 20 songs. The Vibe menu
-in Songs filters by them; a song counts as dark, say, if it is in the darkest third.
+Each song is placed on seven scales: bright to dark, calm to intense, punchy to dreamy, relaxed to tense, sad to
+hyped, electronic to live (played by a band, not a concert recording), and how groovy it is, which has no opposite. Places
+are relative to your library, so they shift as it grows, and need at least 20 songs. The Vibe filter
+in Songs uses them; a song counts as dark, say, if it is in the darkest third.
 
 They come from CLAP, a model that matches music with descriptions of it. It runs on this Mac and
 averages eight ten-second excerpts per song. The model (140 MB) is not in version control. Without
 it the app still builds, minus these features; `scripts/convert-clap.py` explains how to make it.
 Converted and original agree closely on a 360-song library (median similarity 0.999).
 
-The song page describes a song in words, with its genre ("Dark, calm, dreamy trip hop"), and Mixes well
-says how each match compares: "Same vibe", or "Darker, calmer" where they are at least a third of the
-library apart on a scale. Matches with the same vibe come first, then the rest, each by tempo and key.
+The scales are pairs of descriptions in that script, chosen by checking 22,000 songs against their genre tags and instruments;
+others, such as warm to cold, gave different results depending on the wording. A short listening test favored them only slightly,
+so take the words as a good guess. `--only-scales` changes them without listening to any song again.
+
+The song page describes a song in words, with its genre ("Dark, calm, dreamy trip hop"), using the four that stand out most, and Mixes well
+says how each match compares: "Darker, calmer" where they are at least a third of the
+library apart on a scale, naming the three biggest differences, or "Same vibe" if they are on at most one of the seven. Matches closest in vibe and genre come first, and equally close ones go by tempo and key.
+
+Genres are compared with a hand-drawn map of which ones border on each other (`GenreMap`): chillwave is close to dream pop
+and synthpop, related to shoegaze, and far from death metal. It copes with different spellings and with several genres in one tag. A
+song without a useful genre tag gets what it sounds like (see Genres), or else the one the artist's other songs most often have. "Related genres only" hides the rest.
+
+"Vibe Check this Song" (or Album, or Artist) on a page finds the BPM, key, instruments, vibe and, if the tag says too little, genre right away, again if that has
+been done before, without waiting for the Mac to be idle or plugged in. If a song can't be fully checked, a message says which one, what
+is missing and why: for instance that it's silent, that its file is damaged or that its drive isn't connected.
 
 Under My Vibes you can name a vibe and give it example songs; the app lists the songs closest to what
 the examples share. Adding good matches as examples sharpens it.
 
-Export to Playlist, on a vibe's page or by right-clicking it, saves the examples and the songs listed after them. M3U8
+Drag the example songs into any order; double-click a song to open its page.
+
+VibeMix, a switch on a vibe's page, picks the songs under "More like these" to fill the gaps between the examples, in the order
+they're in. Each song starts within ±6% of the tempo the last one ended at and in a key that mixes with it. Among those that fit, it
+prefers songs whose vibe and genre lie between the two examples, and different artists. From 90 BPM in B major to 110 in A minor takes five
+songs. Before the first example come some that would lead into it, and after the last some that would mix well next; neither are part of the mix
+until you add them as examples. A pick that is added goes where it is in the mix. Of the ten before and
+after, at least two are in each of the four keys that mix (for 10A: 10A, 10B, 9A and 11A), as far as there are songs with a close enough vibe and genre. The picks stay until the examples or their order change.
+"Try other songs" replaces them with the next best that haven't been shown yet, starting over when they run out. The swap
+button on a pick does that for just that song, choosing one that mixes with both its neighbors. Refresh goes back to the best, counting songs
+analyzed since.
+
+Export to Playlist, on a vibe's page or by right-clicking it, saves the examples and the songs listed after them, or with VibeMix on, the examples with the songs that fill
+the gaps between them. M3U8
 opens in most DJ apps; in rekordbox, use File > Import > Import Playlist. The rekordbox XML also has each song's BPM and
 key, but can't be imported that way: choose it in Preferences > Advanced > Database > rekordbox xml, and show it
 with Preferences > View > Layout > rekordbox xml. Both point to the files
 where they are now.
 
-CLAP was no better than guessing "House" at naming genres, so it isn't used for that. It is LAION's
+CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAION's
 `larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.
 
 ## Albums
@@ -111,6 +144,30 @@ CLAP was no better than guessing "House" at naming genres, so it isn't used for 
 Songs are grouped by album and album artist, with covers read from the files' tags. When the album
 artist is missing, three or more artists on one album in the same folder count as a compilation.
 Songs without an album tag appear only under Songs and Artists.
+
+## Filters
+
+The strip above the Songs table filters by BPM range, key, genre, instruments and vibe, all at once and together with the
+search field: 118 to 124 BPM, mixes with 8A, house, without vocals. Several genres show songs in any of them. Choosing a key also shows
+the relative key and one step either way, unless you turn that off. A song that hasn't been checked for something you filter by is left out, and the title bar
+says how many of those there are.
+
+## Genres
+
+Songs are grouped by the genres in their tags, however those are spelled, using the same map as "Mixes well". A song with several
+genres is under each of them, and one without a useful tag is under what it sounds like, or else those of the artist's other songs. Tags that aren't on the map
+are listed as they are. Each genre shows the ones close to it.
+
+Songs with no genre tag, or a vague one such as "Electronic", "Alternative" or "Other", are listened to for up to two suggestions: "Sounds like
+Deep House, House" on the song page and a gray "Deep House ?" in the Songs table. They count for searching, filtering,
+Mixes well and VibeMix, but are never written to the file or exported, and a proper tag always replaces them.
+
+They come from MAEST, a model trained on 519 Discogs styles, which averages three half-minute excerpts per song on the GPU. On 553
+songs from 26 genres, its first guess matched the tag 57% of the time against 43% for a classifier trained on CLAP and this library's
+tags. Songs it isn't sure about get no suggestion. `GenreGuess` places its styles on the genre map.
+
+The model (170 MB) is not in version control; `scripts/convert-maest.py` explains how to make it. The Music Technology Group in Barcelona
+licenses its models for non-commercial use only (CC BY-NC-SA 4.0), so leave it out of any copy you sell.
 
 ## Large libraries
 
@@ -121,9 +178,10 @@ every row on each change.
 
 ## Layout
 
-- `Sources/MusicCore`: analysis, scanning, storage and service clients
+- `Sources/MusicCore`: analysis, scanning, storage and service clients. What it needs from Apple's frameworks is behind the
+  interfaces in `Platform/Interfaces.swift`, provided by `Platform/Apple`
 - `Sources/VibeCheck`: the SwiftUI app
-- `Models`: the converted CLAP model and the directions of the vibe scales
+- `Models`: the converted CLAP and MAEST models, the directions of the vibe scales and the names of MAEST's styles
 - `Sources/music-analyze`: command-line tool for single files, similarity lookups and benchmarks
 
 ## Detection accuracy

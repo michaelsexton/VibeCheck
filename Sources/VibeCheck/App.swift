@@ -96,7 +96,7 @@ private extension NSText {
 }
 
 struct ContentView: View {
-    enum Section: Hashable { case songs, albums, artists, wanted, vibe(CustomVibe.ID) }
+    enum Section: Hashable { case songs, albums, artists, genres, wanted, vibe(CustomVibe.ID) }
     /// A page opened on top of the current section.
     enum Page: Hashable { case song(Track.ID), elsewhereSong(SimilarSong), elsewhereArtist(SimilarArtist), album(Album.ID) }
 
@@ -105,6 +105,7 @@ struct ContentView: View {
     @AppStorage("showsPlayer") private var showsPlayer = true
     @State private var section: Section? = .songs
     @State private var artist: ArtistEntry.ID?
+    @State private var genre: GenreEntry.ID?
     @State private var albumFilter = ""
     @State private var pages: [Page] = []
 
@@ -116,6 +117,7 @@ struct ContentView: View {
                     Label("Songs", systemImage: "music.note").badge(library.trackCount).tag(Section.songs)
                     Label("Albums", systemImage: "square.stack").badge(library.albums.count).tag(Section.albums)
                     Label("Artists", systemImage: "music.mic").badge(library.artists.count).tag(Section.artists)
+                    Label("Genres", systemImage: "guitars").badge(library.genres.count).tag(Section.genres)
                     Label("Wanted", systemImage: "bookmark").badge(library.wanted.count).tag(Section.wanted)
                 }
                 SwiftUI.Section("My Vibes") {
@@ -155,6 +157,8 @@ struct ContentView: View {
                         AlbumsView(filter: $albumFilter) { pages.append(.album($0)) }
                     } else if section == .artists {
                         ArtistsView(selection: $artist, showSong: { pages.append(.song($0)) }, showElsewhere: { pages.append(.elsewhereArtist($0)) })
+                    } else if section == .genres {
+                        GenresView(selection: $genre, showSong: { pages.append(.song($0)) }, showArtist: showArtist)
                     } else if case .vibe(let id) = section, let vibe = library.customVibes.first(where: { $0.id == id }) {
                         VibeDetail(vibe: vibe) { pages.append(.song($0)) }.id(id)
                     } else {
@@ -211,6 +215,17 @@ struct ContentView: View {
         .alert("Something went wrong", isPresented: Binding(
             get: { library.errorMessage != nil }, set: { if !$0 { library.errorMessage = nil } }
         )) {} message: { Text(library.errorMessage ?? "") }
+        .alert(library.checkReport?.title ?? "", isPresented: Binding(
+            get: { library.checkReport != nil }, set: { if !$0 { library.checkReport = nil } }
+        ), presenting: library.checkReport) { report in
+            Button("OK", role: .cancel) {}
+            if let song = report.onlySong {
+                Button("Show Song") { if pages.last != .song(song.id) { pages.append(.song(song.id)) } }
+                if FileManager.default.fileExists(atPath: song.path) {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([song.url]) }
+                }
+            }
+        } message: { Text($0.message) }
     }
 
     private func showArtist(_ id: ArtistEntry.ID) {

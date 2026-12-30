@@ -1,9 +1,12 @@
 import Foundation
 
 public enum GenreName {
-    private static let meaningless: Set<String> = ["other", "unknown", "misc", "miscellaneous", "none", "genre"]
+    static let meaningless: Set<String> = ["other", "unknown", "misc", "miscellaneous", "none", "genre"]
     private static let needingMusic: Set<String> = ["electronic", "alternative", "classical", "experimental", "instrumental", "acoustic", "dance"]
     private static let properNames: Set<String> = ["french", "latin", "british", "african", "brazilian", "detroit", "chicago", "jersey", "baltimore"]
+
+    /// As a heading: "deep house" becomes "Deep house", and "IDM" stays as it is.
+    public static func title(_ name: String) -> String { name.prefix(1).uppercased() + name.dropFirst() }
 
     /// A genre tag as it would read after an adjective: "Trip Hop" becomes "trip hop", and "Electronic"
     /// "electronic music". Only the first of several genres is used. Nil if the tag says nothing.

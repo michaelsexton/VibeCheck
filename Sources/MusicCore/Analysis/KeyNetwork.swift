@@ -1,4 +1,4 @@
-import Accelerate
+import Foundation
 
 /// A small convolutional network that hears the key. `hear` looks at one moment, and what it returns can be
 /// averaged over any stretch of a recording before `scores` turns it into keys. Each key gets its score
@@ -11,17 +11,7 @@ struct KeyNetwork: Sendable {
     static let heard = channels * pitches
 
     static let all: [KeyNetwork] = {
-        let half = Data(base64Encoded: weights)!
-        var numbers = [Float](repeating: 0, count: half.count / 2)
-        half.withUnsafeBytes { from in
-            numbers.withUnsafeMutableBytes { to in
-                let count = vImagePixelCount(half.count / 2)
-                var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: from.baseAddress!), height: 1, width: count, rowBytes: half.count)
-                var target = vImage_Buffer(data: to.baseAddress!, height: 1, width: count, rowBytes: half.count * 2)
-                vImageConvert_Planar16FtoPlanarF(&source, &target, 0)
-            }
-        }
-        var rest = numbers[...]
+        var rest = Math.floats(halves: Data(base64Encoded: weights)!)[...]
         var networks: [KeyNetwork] = []
         while !rest.isEmpty { networks.append(KeyNetwork(&rest)) }
         return networks
@@ -74,8 +64,7 @@ struct KeyNetwork: Sendable {
     }
 
     private static func layer(_ filters: [Float], _ bias: [Float], _ input: [Float], width: Int) -> [Float] {
-        var output = [Float](repeating: 0, count: bias.count * width)
-        vDSP_mmul(filters, 1, input, 1, &output, 1, vDSP_Length(bias.count), vDSP_Length(width), vDSP_Length(input.count / width))
+        var output = Math.product(filters, input, rows: bias.count, columns: width, shared: input.count / width)
         for (channel, bias) in bias.enumerated() { for i in channel * width..<(channel + 1) * width { output[i] = max(0, output[i] + bias) } }
         return output
     }

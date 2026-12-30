@@ -4,6 +4,8 @@
     uv pip install --python build/clap-venv/bin/python torch==2.7.0 transformers==5.27.1 coremltools==9.0 "numpy<2.4"
     build/clap-venv/bin/python scripts/convert-clap.py <model folder> Models
 
+Add --only-scales after changing SCALES: the model stays as it is, and no song has to be listened to again.
+
 <model folder> holds the files of huggingface.co/laion/larger_clap_music_and_speech.
 Its sibling larger_clap_music looks right but was published untrained: don't use it.
 """
@@ -24,8 +26,17 @@ SCALES = {
              ("a brooding, melancholic song", "a happy, sunny, uplifting song")],
     "intense": [("intense, aggressive, high energy music", "calm, relaxing, peaceful music"),
                 ("a loud, driving, powerful track", "a quiet, soothing, mellow track")],
-    "dreamy": [("dreamy, ethereal, floating music", "funky, groovy music that makes you dance"),
-               ("hazy atmospheric soundscape", "a tight rhythmic dance groove")],
+    "dreamy": [("dreamy, ethereal, floating music", "punchy, hard-hitting, direct music"),
+               ("hazy atmospheric soundscape", "a tight, dry, upfront track")],
+    # The app names only the high end. Songs at the other are as different as ambient and hardcore.
+    "groovy": [("funky, groovy music that makes you dance", "dreamy, ethereal, floating music"),
+               ("a tight rhythmic dance groove", "hazy atmospheric soundscape")],
+    "tense": [("tense, anxious, suspenseful music", "relaxed, laid-back, easygoing music"),
+              ("a nervous unsettling track", "a chilled lazy sunny track")],
+    "hyped": [("triumphant, confident, victorious music", "sad, heartbroken, sorrowful music"),
+              ("a proud swaggering anthem", "a lonely tearful ballad")],
+    "live": [("acoustic music played on real instruments", "electronic music made with synthesizers"),
+             ("an unplugged acoustic recording of a live band", "a synthetic computer-made electronic track")],
 }
 
 
@@ -73,18 +84,7 @@ class Listener(torch.nn.Module):
         return vector / vector.norm(dim=-1, keepdim=True)
 
 
-def main(source, out):
-    out.mkdir(parents=True, exist_ok=True)
-    processor = ClapProcessor.from_pretrained(source)
-    clap = ClapModel.from_pretrained(source, attn_implementation="eager").eval()
-
-    noise = np.random.default_rng(0).normal(0, 0.1, SAMPLES).astype("float32")
-    inputs = processor.feature_extractor([noise], sampling_rate=48_000, return_tensors="pt")
-    with torch.no_grad():
-        expected = clap.get_audio_features(**inputs)
-        expected = getattr(expected, "pooler_output", expected)
-        expected = (expected / expected.norm()).numpy()[0]
-
+def write_scales(clap, processor, out):
     def direction(high, low):
         with torch.no_grad():
             text = clap.get_text_features(**processor.tokenizer([high, low], padding=True, return_tensors="pt"))
@@ -93,6 +93,23 @@ def main(source, out):
 
     scales = {name: [direction(*pair) for pair in pairs] for name, pairs in SCALES.items()}
     (out / "scales.json").write_text(json.dumps(scales))
+    print("wrote", out / "scales.json")
+
+
+def main(source, out, only_scales=False):
+    out.mkdir(parents=True, exist_ok=True)
+    processor = ClapProcessor.from_pretrained(source)
+    clap = ClapModel.from_pretrained(source, attn_implementation="eager").eval()
+
+    write_scales(clap, processor, out)
+    if only_scales:
+        return
+    noise = np.random.default_rng(0).normal(0, 0.1, SAMPLES).astype("float32")
+    inputs = processor.feature_extractor([noise], sampling_rate=48_000, return_tensors="pt")
+    with torch.no_grad():
+        expected = clap.get_audio_features(**inputs)
+        expected = getattr(expected, "pooler_output", expected)
+        expected = (expected / expected.norm()).numpy()[0]
 
     listener = Listener(clap, processor.feature_extractor).eval()
     with torch.no_grad():
@@ -106,7 +123,8 @@ def main(source, out):
         half.log_seen = half.log_seen or op.op_type == "log"
         return allowed
     half.log_seen = False
-    model = ct.convert(traced, inputs=[ct.TensorType("audio", (1, SAMPLES))], outputs=[ct.TensorType("vector")],
+    # The audio must be declared full precision too, or Core ML rounds it to half before any of that.
+    model = ct.convert(traced, inputs=[ct.TensorType("audio", (1, SAMPLES), dtype=np.float32)], outputs=[ct.TensorType("vector")],
                        minimum_deployment_target=ct.target.macOS14, compute_units=ct.ComputeUnit.CPU_AND_NE,
                        compute_precision=ct.transform.FP16ComputePrecision(op_selector=half))
     model.short_description = "Audio half of LAION's larger_clap_music_and_speech (Apache 2.0), converted to Core ML."
@@ -124,7 +142,7 @@ def main(source, out):
     shutil.rmtree(compiled, ignore_errors=True)
     ct.models.utils.compile_model(str(package), str(compiled))
     shutil.rmtree(package)
-    print("wrote", compiled, "and scales.json")
+    print("wrote", compiled)
 
 
-main(Path(sys.argv[1]), Path(sys.argv[2]))
+main(Path(sys.argv[1]), Path(sys.argv[2]), "--only-scales" in sys.argv)

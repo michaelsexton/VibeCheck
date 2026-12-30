@@ -65,6 +65,17 @@ public struct MixMatch: Identifiable, Sendable {
         .sorted { ($0.cost, $0.track.path) < ($1.cost, $1.track.path) }
     }
 
+    /// How `track`, the song this one was found for, compares with it instead: slower by as much as this one is faster.
+    func reversed(from track: Track) -> MixMatch {
+        let relation: KeyRelation = switch relation {
+        case .same: .same
+        case .relative: .relative
+        case .stepUp: .stepDown
+        case .stepDown: .stepUp
+        }
+        return MixMatch(track: track, relation: relation, startBPM: nil, startKey: nil, tempoChange: 1 / (1 + tempoChange) - 1, isHalfOrDouble: isHalfOrDouble)
+    }
+
     /// A same-key song 3% away ranks level with a neighbouring key at the same tempo.
     private var cost: Double {
         abs(tempoChange) + (relation == .same ? 0 : relation == .relative ? 0.02 : 0.03) + (isHalfOrDouble ? 0.03 : 0)

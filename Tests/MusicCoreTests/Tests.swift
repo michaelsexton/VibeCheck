@@ -58,9 +58,17 @@ func detectsTempo(bpm: Double) throws {
     #expect(abs(both.tempos[1].start - 48) < SectionFinder.window / 2 && abs(both.keys[1].start - 48) < SectionFinder.window / 2)
     #expect(abs(both.duration - 96) < 0.1 && both.waveform.count == 300)
     #expect(both.counted(like: 61).tempos.map { $0.bpm.rounded() } == [60, 66] && both.counted(like: nil) == both)
-    // With only one tempo, it is the song's own.
-    let one = SongSections(duration: 60, waveform: [], tempos: [.init(start: 0, bpm: 120, slowest: 119, fastest: 121)], keys: [])
-    #expect(one.counted(like: 90).tempos.map(\.bpm) == [90] && !one.counted(like: 90).tempos[0].wanders && one.counted(like: nil) == one)
+    // Counted by a dotted rhythm instead of the beat, and a tempo that has nothing to do with it.
+    var longer = both
+    longer.tempos[1].start = 60
+    #expect(longer.main?.bpm.rounded() == 120)
+    #expect(longer.counted(like: 90).tempos.map { $0.bpm.rounded() } == [90, 99] && longer.counted(like: 160).tempos.map { $0.bpm.rounded() } == [160, 176])
+    #expect(longer.counted(like: 101).tempos.map { $0.bpm.rounded() } == [120, 132])
+    // Judging the song in parts settles its tempo, unless that is the one that took a dotted rhythm for the beat.
+    let slowly = try #require(AudioAnalyzer.leveled(slow))
+    let settled = [nil, 120, 240, 160, 80, 90, 180].map { TempoDetector.detect(slowly, sampleRate: 22050, sections: $0)?.bpm.rounded() }
+    #expect(settled[..<5] == [120, 120, 120, 120, 120] && settled[5...].allSatisfy { $0 == 90 || $0 == 180 })
+
     #expect(try JSONDecoder().decode(SongSections.self, from: JSONEncoder().encode(both)) == both)
     let analysis = try AudioAnalyzer.analyze(samples: slow + fast)
     #expect(analysis.opening == both.opening && analysis.ending == both.ending)
@@ -68,6 +76,7 @@ func detectsTempo(bpm: Double) throws {
     #expect(both.opening?.bpm?.rounded() == 120 && both.ending?.bpm?.rounded() == 132)
     let steady = try SectionFinder.find(in: slow)
     #expect(steady.opening == nil && steady.ending == nil)
+    #expect(steady.counted(like: 90).tempos.map(\.bpm) == [90] && steady.counted(like: 121.3).tempos.map(\.bpm) == [121.3])
     #expect(steady.tempos.count == 1 && steady.keys.count == 1 && !steady.tempos[0].wanders)
     let silence = try SectionFinder.find(in: [Float](repeating: 0, count: 22050 * 60))
     #expect(silence.tempos.isEmpty && silence.keys.isEmpty && silence.waveform.allSatisfy { $0 == 0 })
@@ -251,7 +260,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         songs.append(String(format: "%02d", i), [2 * cos(angle), 2 * sin(angle)])
         if i < 5 { few.append(String(format: "%02d", i), [cos(angle), sin(angle)]) }
     }
-    let scales: VibeIndex.Directions = ["dark": [[-1, 1]], "intense": [[-1, 1], [0, 1]], "dreamy": [[1, -1]]]
+    let scales: VibeIndex.Directions = ["dark": [[-1, 1]], "intense": [[-1, 1], [0, 1]], "groovy": [[-1, 1]]]
     let index = VibeIndex(songs, scales: scales)
     #expect(index.nearest(to: "00", limit: 2) == ["01", "02"])
     #expect(index.nearest(to: "none", limit: 5).isEmpty)
@@ -260,20 +269,25 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(index.matching(["none"], limit: 3).isEmpty && index.matching([], limit: 3).isEmpty)
     #expect(index.place(of: "00", on: .dark) == 0 && index.place(of: "20", on: .dark) == 1 && index.place(of: "10", on: .dark) == 0.5)
     #expect(index.description(of: "20") == ["Dark", "Intense", "Groovy", "Menacing"])
-    #expect(index.description(of: "00") == ["Bright", "Calm", "Dreamy"] && index.description(of: "10").isEmpty)
+    #expect(index.description(of: "00") == ["Bright", "Calm"] && index.description(of: "10").isEmpty)
     #expect(index.place(of: "none", on: .dark) == nil && !index.isClearly("none", .dark, high: false))
     // Song 20 is the darkest, most intense and grooviest; 00 is the opposite.
     #expect(index.comparison(of: "20", with: "10") == "Darker, more intense, groovier")
-    #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer, dreamier")
+    #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer, less groovy")
+    // A scale the model has no wording for says nothing.
+    #expect(index.place(of: "20", on: .tense) == nil)
     #expect(index.comparison(of: "12", with: "10") == "Same vibe" && index.comparison(of: "none", with: "10") == nil)
-    // Same vibes move to the front; within each group the closest tempo still leads.
+    // The closest vibes move to the front; among equals the closest tempo still leads.
     let mixes = MixMatch.find(for: track("10", bpm: 100, key: "8A"), in: [
         track("20", bpm: 100, key: "8A"), track("none", bpm: 101, key: "8A"), track("12", bpm: 102, key: "8A"), track("09", bpm: 103, key: "8A"),
     ], preferTags: true, includeHalfAndDouble: false)
     #expect(mixes.map(\.id) == ["20", "none", "12", "09"])
-    #expect(index.sameVibeFirst(mixes, as: "10").map(\.id) == ["12", "09", "20", "none"])
-    #expect(index.summary(of: "00", genre: "Trip Hop") == "Bright, calm, dreamy trip hop")
-    #expect(index.summary(of: "00", genre: nil) == "Bright, calm, dreamy" && index.summary(of: "none", genre: "Trip Hop") == nil)
+    #expect(index.closestFirst(mixes, to: "10", genres: [:]).map(\.id) == ["12", "09", "none", "20"])
+    // A genre can outweigh a vibe.
+    let genres = ["none": GenreMatch(closeness: .same, genres: ["house"], source: .tag), "12": GenreMatch(closeness: .distant, genres: ["folk"], source: .tag)]
+    #expect(index.closestFirst(mixes, to: "10", genres: genres).map(\.id) == ["none", "09", "12", "20"])
+    #expect(index.summary(of: "00", genre: "Trip Hop") == "Bright, calm trip hop")
+    #expect(index.summary(of: "00", genre: nil) == "Bright, calm" && index.summary(of: "none", genre: "Trip Hop") == nil)
     #expect(index.summary(of: "10", genre: "Electronic;Pop") == "Electronic music without a strong vibe")
     #expect(index.summary(of: "10", genre: "Other") == "No strong vibe")
     #expect(["UK Garage", "French touch", "R&B", "Techno/Minimal"].map(GenreName.inSentence) == ["UK garage", "French touch", "R&B", "techno/minimal"])
@@ -281,6 +295,37 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let small = VibeIndex(few, scales: scales)
     #expect(small.place(of: "00", on: .dark) == nil && small.nearest(to: "00", limit: 1) == ["01"])
     #expect(VibeIndex().nearest(to: "00", limit: 1).isEmpty && !VibeIndex().contains("00"))
+}
+
+@Test func manyVibeScales() {
+    var songs = VibeVectors()
+    for i in 0..<21 {
+        let angle = Float(i) / 20 * .pi / 2
+        songs.append(String(format: "%02d", i), [cos(angle), sin(angle)])
+    }
+    let up: [[Float]] = [[-1, 1]], down: [[Float]] = [[1, -1]]
+    // Song 20 is at the high end of every scale but the last.
+    var scales = Dictionary(uniqueKeysWithValues: VibeScale.allCases.map { ($0.rawValue, up) })
+    scales["live"] = down
+    let index = VibeIndex(songs, scales: scales)
+    // Only so many words are used, and none that repeats the genre.
+    #expect(index.description(of: "20") == ["Dark", "Intense", "Dreamy", "Groovy", "Menacing"])
+    #expect(index.comparison(of: "20", with: "00") == "Darker, more intense, dreamier")
+    let electronic = VibeIndex(songs, scales: ["live": down, "tense": up])
+    #expect(electronic.summary(of: "20", genre: "House") == "Tense, electronic house")
+    #expect(electronic.summary(of: "20", genre: "Electronic") == "Tense electronic music")
+    // Songs 0 and 8 are far apart along the first axis but next to each other along the second.
+    var spread = VibeVectors()
+    for i in 0..<21 {
+        let x = Float(i) / 40, y = Float(i * 8 % 21) / 40
+        spread.append(String(format: "%02d", i), [x, y, (1 - x * x - y * y).squareRoot()])
+    }
+    scales = Dictionary(uniqueKeysWithValues: VibeScale.allCases.map { ($0.rawValue, [[0, 1, 0]]) })
+    scales["tense"] = [[1, 0, 0]]
+    // One scale in seven is still the same vibe, but two aren't.
+    #expect(VibeIndex(spread, scales: scales).comparison(of: "08", with: "00") == "Same vibe")
+    scales["hyped"] = [[1, 0, 0]]
+    #expect(VibeIndex(spread, scales: scales).comparison(of: "08", with: "00") == "Tenser, more hyped")
 }
 
 @Test func libraryMovesToTheNewName() async throws {
@@ -327,6 +372,305 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect((0..<24).allSatisfy { MusicalKey(parsing: MusicalKey(rawValue: $0)!.shortName)?.rawValue == $0 })
 }
 
+@Test func vibeMix() {
+    func song(_ name: String, _ bpm: Double?, _ key: String?, _ artist: String? = nil, genre: String? = nil) -> Track {
+        var song = track(name, bpm: bpm, key: key)
+        (song.artist, song.duration, song.genre) = (artist ?? name, 200, genre)
+        return song
+    }
+    func mix(_ own: [Track], _ library: [Track], half: Bool = false) -> VibeMix {
+        VibeMix(own: own, library: library, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: half)
+    }
+    // A song at every tempo in every key, so there is a way between any two.
+    var library: [Track] = []
+    for bpm in stride(from: 80.0, through: 130, by: 2) {
+        for key in 0..<24 { library.append(song("\(Int(bpm)) \(key)", bpm, MusicalKey(rawValue: key)!.camelot)) }
+    }
+    // 90 BPM in B major to 110 in A minor: five steps around the wheel, and from major to minor.
+    let slow = song("slow", 90, "B"), fast = song("fast", 110, "Am"), unknown = song("unknown", nil, nil)
+    let found = mix([slow, unknown, fast], library + [slow, fast])
+    let steps = found.gaps.first?.steps ?? []
+    #expect(found.gaps.count == 1 && steps.count == 5 && found.unplaced == [unknown])
+    #expect(found.songs == [slow, unknown] + steps.map(\.track) + [fast] && Set(found.songs.map(\.id)).count == 8)
+    #expect(steps.allSatisfy { abs($0.match.tempoChange) <= 0.0600001 } && MixMatch.find(for: steps.last!.track, in: [fast], preferTags: true, includeHalfAndDouble: false).count == 1)
+    // The tempo climbs steadily rather than in one jump.
+    #expect(zip(steps, steps.dropFirst()).allSatisfy { $1.track.detectedBPM! >= $0.track.detectedBPM! })
+    // The user's order is kept, even if another would leave smaller gaps.
+    let down = mix([fast, slow, song("other", 108, "Am")], library)
+    #expect(down.songs.filter { ["slow", "fast", "other"].contains($0.id) }.map(\.id) == ["fast", "slow", "other"] && down.gaps.allSatisfy { $0.steps != nil })
+
+    // Songs that already mix need nothing in between, and a gap nothing can fill is left open.
+    #expect(mix([song("a", 100, "8A"), song("b", 102, "9A")], library).gaps.map { $0.steps?.count } == [0])
+    let open = mix([slow, fast], [song("only", 95, "1B")])
+    #expect(open.gaps.count == 1 && open.gaps[0].steps == nil && open.songs == [slow, fast])
+    #expect(mix([song("a", 70, "8A"), song("b", 140, "8A")], library, half: true).gaps.map { $0.steps?.count } == [0])
+    // After the last one come songs that mix with it, which aren't part of the mix itself.
+    let one = mix([slow], library)
+    #expect(one.gaps.isEmpty && one.songs == [slow] && one.last == slow && one.next.count == 10)
+    #expect(one.next.allSatisfy { abs($0.match.tempoChange) <= 0.0600001 } && mix([], library).last == nil)
+
+    // Of two that fit equally well, the one in a closer genre is picked, and clips are never used.
+    let start = song("start", 100, "8A", genre: "House"), end = song("end", 111, "8A", genre: "House")
+    var clip = song("clip", 105.4, "8A", genre: "House")
+    clip.duration = 20
+    let picked = mix([start, end], [clip, song("metal", 105.4, "8A", genre: "Metal"), song("deep", 105.4, "8A", genre: "Deep House")])
+    #expect(picked.songs.map(\.id) == ["start", "deep", "end"])
+    // The same song isn't used twice.
+    let again = mix([song("a", 100, "8A"), song("b", 111, "8A"), song("c", 100, "8A")], [song("x", 105.4, "8A", "X"), song("y", 105.5, "8A", "Y")])
+    #expect(again.songs.count == 5 && Set(again.songs.map(\.id)).count == 5)
+
+    // Asking for others skips those already shown, wherever something else fits.
+    func others(_ library: [Track], _ skipping: [Track]) -> VibeMix {
+        VibeMix(own: [slow, fast], library: library, skipping: skipping, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)
+    }
+    // Enough songs that three rounds of suggestions don't use up those around the first one.
+    for bpm in stride(from: 81.0, through: 129, by: 2) {
+        for key in 0..<24 { library.append(song("\(Int(bpm)) \(key)", bpm, MusicalKey(rawValue: key)!.camelot)) }
+    }
+    let first = others(library, []), second = others(library, first.picks), third = others(library, first.picks + second.picks)
+    #expect(first.picks.count == 25 && !first.repeatsSkipped && second.gaps[0].steps != nil && third.gaps[0].steps != nil)
+    #expect(Set(first.picks.map(\.id)).isDisjoint(with: second.picks.map(\.id)) && !second.repeatsSkipped)
+    #expect(Set((first.picks + second.picks).map(\.id)).isDisjoint(with: third.gaps[0].steps!.map(\.id)))
+    // With nothing else to pick, the same ones come back rather than leaving a gap.
+    let only = others(first.picks, first.picks)
+    #expect(only.repeatsSkipped && only.gaps[0].steps != nil && !only.next.isEmpty)
+
+    // Swapping changes one song and nothing else, and the new one mixes with both of its neighbors.
+    func swap(_ mix: VibeMix, _ id: Track.ID, _ library: [Track], _ skipping: [Track] = []) -> (mix: VibeMix, ranOut: [Track.ID])? {
+        mix.swapping(id, library: library, skipping: skipping, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)
+    }
+    let path = first.gaps[0].steps!.map(\.track)
+    for (i, old) in path.enumerated() {
+        let swapped = swap(first, old.id, library)!, new = swapped.mix.gaps[0].steps!.map(\.track)
+        #expect(new.count == path.count && new[i].id != old.id && swapped.ranOut.isEmpty && !first.picks.contains(new[i]))
+        #expect(new.indices.allSatisfy { $0 == i || new[$0] == path[$0] } && swapped.mix.next.map(\.id) == first.next.map(\.id))
+        #expect(swapped.mix.songs == [slow] + new + [fast])
+        let all = [slow] + new + [fast]
+        #expect(zip(all, all.dropFirst()).allSatisfy { MixMatch.find(for: $0, in: [$1], preferTags: true, includeHalfAndDouble: false).count == 1 })
+        #expect(zip(swapped.mix.gaps[0].steps!, all).allSatisfy { $0.match.tempoChange == MixMatch.find(for: $1, in: [$0.track], preferTags: true, includeHalfAndDouble: false)[0].tempoChange })
+    }
+    let after = swap(first, first.next[3].id, library)!.mix
+    #expect(after.next.count == 10 && !first.picks.contains(after.next[3].track) && after.songs == first.songs && Set(after.next.map(\.track.artist)).count == 10)
+
+    // Before the first one come songs that it mixes with after them, compared with it, and none that are suggested elsewhere.
+    #expect(first.first == slow && first.previous.count == 10 && Set(first.picks.map(\.id)).count == 25 && mix([], library).first == nil)
+    #expect(first.previous.allSatisfy { step in
+        let onward = MixMatch.find(for: step.track, in: [slow], preferTags: true, includeHalfAndDouble: false)
+        return onward.count == 1 && abs((1 + onward[0].tempoChange) * (1 + step.match.tempoChange) - 1) < 1e-9
+            && step.match.relation == KeyRelation(from: slow.detectedKey!, to: step.track.detectedKey!)
+    })
+    let before = swap(first, first.previous[2].id, library)!.mix
+    #expect(before.previous.count == 10 && !first.picks.contains(before.previous[2].track) && before.songs == first.songs && Set(before.previous.map(\.track.artist)).count == 10)
+    #expect(before.next.map(\.id) == first.next.map(\.id) && before.gaps[0].steps!.map(\.id) == first.gaps[0].steps!.map(\.id))
+    // Both ends have songs in every key that mixes, and still do after swapping any of them.
+    func keys(_ steps: [VibeMix.Step]) -> [KeyRelation: Int] { Dictionary(grouping: steps, by: \.match.relation).mapValues(\.count) }
+    func isVaried(_ steps: [VibeMix.Step]) -> Bool { steps.count == 10 && keys(steps).count == 4 && keys(steps).values.allSatisfy { $0 >= 2 } }
+    #expect(isVaried(first.previous) && isVaried(first.next) && isVaried(second.next))
+    for (i, step) in first.next.enumerated() { #expect(swap(first, step.id, library)!.mix.next[i].match.relation == step.match.relation) }
+    for (i, step) in first.previous.enumerated() { #expect(swap(first, step.id, library)!.mix.previous[i].match.relation == step.match.relation) }
+    // Not at the price of a song in a far off genre, unless there's nothing else.
+    let house = song("house", 100, "10A", genre: "House")
+    let near = (0..<12).map { song("near \($0)", 100, "10A", genre: "House") } + [song("up", 105, "11A", genre: "Deep House")]
+    let varied = mix([house], near + [song("metal", 100, "9A", genre: "Metal")])
+    #expect(varied.next.count == 10 && keys(varied.next) == [.same: 9, .stepUp: 1] && keys(varied.previous) == [.same: 3, .stepDown: 1])
+    // Picks are added where they are in the mix, in its order, and the user's songs stay in theirs.
+    let three = mix([fast, unknown, slow, song("other", 108, "Am")], library), own = ["fast", "unknown", "slow", "other"]
+    let (one1, two2) = (three.gaps[0].steps!.map(\.id), three.gaps[1].steps!.map(\.id))
+    #expect(three.adding([one1[1]], to: own) == ["fast", "unknown", one1[1], "slow", "other"])
+    #expect(three.adding(Set(one1 + two2), to: own) == three.songs.map(\.id))
+    #expect(three.adding([three.next[0].id, two2[0], three.previous[4].id, "slow"], to: own) == [three.previous[4].id, "fast", "unknown", "slow", two2[0], "other", three.next[0].id])
+    #expect(VibeMix().adding(["b", "a", "slow"], to: own) == own + ["a", "b"] && three.adding([one1[0]], to: ["fast"]) == ["fast", one1[0]])
+    // How a song ends is what counts, not how it starts, and it's the start of the first song that it leads into.
+    var arriving = song("arriving", 75, "3A"), leaving = song("leaving", 100, "8A"), opener = song("opener", 128, "1A")
+    (arriving.ending, leaving.ending) = (SongEdge(bpm: 100, key: MusicalKey(parsing: "8A")), SongEdge(bpm: 75, key: MusicalKey(parsing: "3A")))
+    opener.opening = SongEdge(bpm: 100, key: MusicalKey(parsing: "8A"))
+    #expect(mix([opener], [arriving, leaving]).previous.map(\.id) == ["arriving"] && mix([unknown, opener], [arriving]).first == opener)
+    // Songs already shown come back only when there are no others, and there may be none at all.
+    let few = [song("x", 105.4, "8A"), song("y", 105.5, "8A"), song("z", 105.6, "8A")]
+    var begin = song("a", 100, "8A"), end2 = song("b", 111, "8A")
+    // They start and end far from the others, so that those aren't suggested before or after them.
+    begin.opening = SongEdge(bpm: 120, key: nil)
+    end2.ending = SongEdge(bpm: 60, key: nil)
+    let start1 = mix([begin, end2], few), pick = start1.gaps[0].steps![0].track
+    let two = swap(start1, pick.id, few, [])!.mix.gaps[0].steps![0].track
+    #expect(two != pick && swap(start1, pick.id, few, [two])!.mix.gaps[0].steps![0].track != two)
+    #expect(swap(start1, pick.id, few, few)!.ranOut.count == 2)
+    #expect(swap(start1, pick.id, [pick]) == nil && swap(start1, "a", few) == nil)
+}
+
+@Test func songFilter() {
+    func song(_ bpm: Double?, _ key: String?, _ instruments: [Instrument]?) -> Track {
+        var song = track("song", bpm: bpm, key: key)
+        song.instruments = instruments
+        return song
+    }
+    func check(_ song: Track, inGenre: Bool = true, _ set: (inout SongFilter) -> Void) -> SongFilter.Verdict {
+        var filter = SongFilter()
+        set(&filter)
+        return filter.check(song, preferTags: true, vibes: VibeIndex(), inGenres: inGenre ? ["song"] : [])
+    }
+    let house = song(122, "8A", [.synth])
+    #expect(SongFilter().isEmpty && check(house) { _ in } == .fits)
+    func all(_ filter: inout SongFilter) {
+        (filter.lowestBPM, filter.highestBPM, filter.key, filter.genres, filter.instruments) = (118, 124, MusicalKey(parsing: "8A"), ["house"], [.synth: true, .vocals: false])
+    }
+    // Everything has to fit at once.
+    #expect(check(house, all) == .fits && check(house, inGenre: false, all) == .doesNot)
+    #expect(check(song(130, "8A", [.synth]), all) == .doesNot && check(song(122, "3A", [.synth]), all) == .doesNot)
+    #expect(check(song(122, "8A", [.synth, .vocals]), all) == .doesNot && check(song(122, "8A", []), all) == .doesNot)
+    // A song that hasn't been checked isn't said to have no vocals, but one that is ruled out anyway isn't waited for.
+    #expect(check(song(122, "8A", nil), all) == .unknown && check(song(nil, "8A", [.synth]), all) == .unknown && check(song(130, "8A", nil), all) == .doesNot)
+    #expect(check(song(nil, nil, nil), all) == .unknown && check(house) { $0.vibe = [VibeScale.allCases[0]: true] } == .unknown)
+
+    // Keys that mix are the same, the relative one and a step either way.
+    let mixing = ["8A", "8B", "7A", "9A", "9B", "8B"].map { key in check(song(122, key, nil)) { $0.key = MusicalKey(parsing: "8A") } }
+    #expect(mixing == [.fits, .fits, .fits, .fits, .doesNot, .fits])
+    #expect(check(song(122, "9A", nil)) { ($0.key, $0.includesMixingKeys) = (MusicalKey(parsing: "8A"), false) } == .doesNot)
+    // The range can be open, includes what is shown as its ends, and works either way around.
+    #expect(check(song(124.04, nil, nil)) { $0.highestBPM = 124 } == .fits && check(song(124.1, nil, nil)) { $0.highestBPM = 124 } == .doesNot)
+    #expect(check(house) { ($0.lowestBPM, $0.highestBPM) = (124, 118) } == .fits && check(house) { $0.lowestBPM = 123 } == .doesNot)
+}
+
+@Test func genreGroups() async {
+    func song(_ path: String, _ artist: String, _ genre: String?) -> (Track.ID, Track) {
+        var song = track(path, bpm: nil, key: nil)
+        (song.artist, song.genre) = (artist, genre)
+        return (path, song)
+    }
+    let groups = await LibraryGroups(Dictionary(uniqueKeysWithValues: [
+        song("a", "A", "Hip-Hop"), song("b", "B", "hip hop; Soul"), song("c", "A", nil), song("d", "C", "Podcast"), song("e", "C", "podcast"), song("f", "D", "Other"), song("g", "D", "(52)"),
+    ]))
+    #expect(groups.genres.map(\.name) == ["Hip hop", "Podcast", "Soul"])
+    #expect(groups.genres.map(\.songs) == [["a", "b", "c"], ["d", "e"], ["b"]])
+    #expect(GenreMap.neighbours(of: "deep house").contains("house") && GenreMap.neighbours(of: "rock").contains("punk") && GenreMap.neighbours(of: "podcast").isEmpty)
+}
+
+@Test func genres() {
+    #expect(GenreMap.strays.isEmpty)
+    #expect(["Hip-Hop", "hip hop", "Hip.Hop", "Rap & Hip-Hop"].allSatisfy { GenreMap.genres(in: $0) == ["hip hop"] })
+    #expect(["Drum & Bass", "Drum 'n' Bass", "D&B", "DnB"].allSatisfy { GenreMap.genres(in: $0) == ["drum & bass"] })
+    #expect(GenreMap.genres(in: "Electronic;Deep House, UK Garage") == ["deep house", "UK garage"])
+    #expect(GenreMap.genres(in: "Electronica") == ["electronic"] && GenreMap.genres(in: "Other").isEmpty && GenreMap.genres(in: nil).isEmpty)
+    func closeness(_ a: String, _ b: String) -> GenreCloseness? {
+        let there = GenreMap.closeness(GenreMap.genres(in: a), GenreMap.genres(in: b)), back = GenreMap.closeness(GenreMap.genres(in: b), GenreMap.genres(in: a))
+        return there == back ? there : nil
+    }
+    #expect(closeness("Chillwave", "chillwave") == .same && closeness("Chillwave", "Dream-Pop") == .close)
+    #expect(closeness("Chillwave", "Shoegaze") == .related && closeness("Chillwave", "Electronic") == .related)
+    #expect(closeness("Chillwave", "Death Metal") == .distant && closeness("Electronic", "Electronic") == .close)
+    #expect(closeness("Chillwave", "Unknown") == nil)
+    // Listing everything doesn't make a song close to everything.
+    #expect(closeness("Chillwave", "Synthpop / Metal / Swing / Grime / Country") == .related)
+
+    var tagged = track("a", bpm: nil, key: nil), untagged = track("b", bpm: nil, key: nil)
+    tagged.genre = "Dream Pop"
+    untagged.genre = "Other"
+    var finder = GenreFinder { _ in [tagged, untagged] }
+    #expect(finder.compare(untagged, with: tagged) == GenreMatch(closeness: .same, genres: ["dream pop"], source: .artist))
+    var unknown = GenreFinder { _ in [untagged] }
+    #expect(unknown.compare(untagged, with: tagged) == nil)
+}
+
+@Test func genreGuesses() throws {
+    // Everything the model can say has a place on the map, apart from what isn't music or a genre.
+    let models = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Models/styles.json")
+    let styles = try JSONDecoder().decode([String].self, from: Data(contentsOf: models))
+    #expect(styles.count == 519 && Set(GenreGuess.special).isSubset(of: styles))
+    for style in styles {
+        let genres = GenreGuess.genres(of: style)
+        #expect(genres.allSatisfy { GenreMap.genre(named: $0) == $0 }, "\(style)")
+        if genres.isEmpty { #expect(["Brass & Military", "Children's", "Folk, World, & Country", "Non-Music"].contains { style.hasPrefix($0) }, "\(style)") }
+    }
+    // The same name can mean different things.
+    #expect(GenreGuess.genres(of: "Electronic---Hardcore") == ["techno"] && GenreGuess.genres(of: "Rock---Hardcore") == ["hardcore"])
+    #expect(GenreGuess.genres(of: "Hip Hop---Boom Bap") == ["hip hop"] && GenreGuess.genres(of: "Rock---Doom Metal") == ["metal"])
+
+    #expect(["Electronic", "Other", " ", "Electronica/Dance", "Alternative", "(17)"].allSatisfy(GenreMap.isVague) && GenreMap.isVague(nil))
+    #expect(!["Rock", "Electronic; House", "Stoner sitar"].contains(where: GenreMap.isVague))
+
+    var song = track("a", bpm: nil, key: nil), tagged = track("b", bpm: nil, key: nil)
+    tagged.genre = "Folk"
+    let house = [StyleGuess(style: "Electronic---Deep House", score: 0.71), StyleGuess(style: "Electronic---House", score: 0.6), StyleGuess(style: "Electronic---Techno", score: 0.46)]
+    song.styles = house
+    var finder = GenreFinder { _ in [tagged] }
+    #expect(song.suggestedGenres == ["Deep House", "House"] && song.bestGenre == "Deep House")
+    #expect(finder.genres(of: song).names == ["deep house", "house"] && finder.genres(of: song).source == .sound)
+    // A vague tag is still shown for what it is, next to the suggestion.
+    song.genre = "Electronic"
+    #expect(finder.headings(of: song) == ["electronic", "deep house", "house"] && finder.genres(of: song).source == .sound)
+    // Someone's own tag always wins, and an unsure guess is no better than none.
+    song.genre = "Techno"
+    #expect(song.suggestedGenres.isEmpty && song.bestGenre == "Techno" && finder.genres(of: song).names == ["techno"] && !song.needsGenre)
+    song.genre = nil
+    song.styles = [StyleGuess(style: "Rock---Lo-Fi", score: 0.39)]
+    #expect(song.needsGenre && song.suggestedGenres.isEmpty && finder.genres(of: song).names == ["folk"] && finder.genres(of: song).source == .artist)
+    // Only songs that need a genre are listened to for one, and it's kept when a file changes until that's done again.
+    #expect(SongChecker.jobs(for: song).contains(.genre) && !SongChecker.jobs(for: tagged).contains(.genre))
+    song.genreVersion = GenreListener.version
+    var edited = track("a", bpm: nil, key: nil)
+    edited.keepHistory(from: song)
+    #expect(!song.needsGenre && edited.styles == song.styles && edited.needsGenre)
+}
+
+/// Waiting for audio on every one of Swift's threads at once used to stop everything for good.
+@Test(.timeLimit(.minutes(1))) func readsManyFilesAtOnce() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44100 * 8)!
+    buffer.frameLength = buffer.frameCapacity
+    do { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
+    let lengths = try await withThrowingTaskGroup(of: Int.self) { group in
+        for _ in 0..<ProcessInfo.processInfo.activeProcessorCount * 4 {
+            group.addTask { try await AudioDecoder.decodeMono(url: url, sampleRate: 22050, maxSeconds: 900).count }
+        }
+        return try await group.reduce(into: []) { $0.append($1) }
+    }
+    #expect(lengths.allSatisfy { abs($0 - 22050 * 8) < 100 })
+    // Being stopped is reported as that, whether or not reading had begun.
+    let stopped = Task { try await AudioDecoder.decodeMono(url: url, sampleRate: 22050, maxSeconds: 900) }
+    stopped.cancel()
+    await #expect(throws: (any Error).self) { try await stopped.value }
+}
+
+@Test func checksInOneGo() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp3")
+    try Data("not music".utf8).write(to: url)
+    let checker = SongChecker(listener: nil)
+    var song = track(url.path, bpm: nil, key: nil)
+    // Without the model, only the vibe is left for another time.
+    let damaged = try await checker.check(url, Set(SongChecker.Job.allCases))
+    damaged.apply(to: &song)
+    #expect(!damaged.isComplete && !song.needsAnalysis && !song.needsInstruments && song.needsVibe && song.analysisError != nil)
+    #expect(damaged.failed == [.analysis, .instruments] && damaged.reason?.hasPrefix("The file may be damaged") == true)
+    // A file that is out of reach is tried again.
+    try FileManager.default.removeItem(at: url)
+    var missing = track(url.path, bpm: nil, key: nil)
+    let nothing = try await checker.check(url, Set(SongChecker.Job.allCases))
+    nothing.apply(to: &missing)
+    #expect(!nothing.isComplete && missing.needsAnalysis && missing.needsInstruments && missing.needsVibe)
+    #expect(nothing.reason == "The file has been moved, renamed or deleted")
+    let away = try await checker.check(URL(fileURLWithPath: "/Volumes/No Such Drive/a.mp3"), [.analysis])
+    #expect(away.reason == "The drive “No Such Drive” isn’t connected" && away.failed == [.analysis])
+}
+
+@Test func checkReports() {
+    func song(_ title: String) -> Track {
+        var song = track(title, bpm: nil, key: nil)
+        (song.title, song.artist, song.album) = (title, "Artist", "Album")
+        return song
+    }
+    var report = CheckReport()
+    report.failures = [.init(song: song("Quiet"), reason: "The song is silent", missing: [.vibe])]
+    #expect(report.title == "“Quiet” couldn’t be fully checked" && report.onlySong?.title == "Quiet")
+    #expect(report.message == "The song is silent, so its vibe couldn’t be found. Everything else was checked.\n\nArtist – Album")
+    // Several are grouped by reason, most first, without listing them all.
+    report.failures += (1...7).map { .init(song: song("Song \($0)"), reason: "The drive “media” isn’t connected", missing: Set(SongChecker.Job.allCases)) }
+    #expect(report.title == "8 songs couldn’t be fully checked" && report.onlySong == nil)
+    #expect(report.message == "The drive “media” isn’t connected (no BPM, key, instruments, vibe, or genre):\n" + (1...5).map { "“Song \($0)” by Artist\n" }.joined()
+        + "and 2 more\n\nThe song is silent (no vibe):\n“Quiet” by Artist")
+}
+
 @Test func idleQueue() {
     /// `done` is the version that each job last ran at.
     func song(_ path: String, artist: String, played: Double? = nil, done: (analysis: Int, instruments: Int, vibe: Int)? = nil) -> Track {
@@ -336,6 +680,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         song.analysisVersion = done?.analysis
         song.instrumentsVersion = done?.instruments
         song.vibeVersion = done?.vibe
+        song.genreVersion = done.map { $0.analysis == 0 ? 0 : GenreListener.version }
         return song
     }
     let now = (analysis: AudioAnalyzer.version, instruments: InstrumentFinder.version, vibe: VibeListener.version)
@@ -344,14 +689,28 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         song("played", artist: "B", played: 1), song("played lately", artist: "B", played: 2), song("example", artist: "F"),
         song("done", artist: "B", played: 3, done: now), song("unheard", artist: "G", played: 4, done: (now.analysis, now.instruments, 0)),
     ]
-    let first = ["example", "played lately", "played", "changed"], last = ["same artist", "other"]
-    let batches = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: true)
-    #expect(batches.map(\.job) == [.analysis, .instruments, .vibe, .analysis, .instruments, .vibe])
-    #expect(batches.map(\.songs) == [first, first, ["example", "unheard"] + first.dropFirst(), last, last, last])
+    let all = Set(SongChecker.Job.allCases)
+    let items = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, hearsGenres: true, hearsUnplayed: true)
+    #expect(items.map(\.song) == ["example", "unheard", "played lately", "played", "changed", "same artist", "other"])
+    // Each song gets only what it still needs, all at once.
+    #expect(items.map(\.jobs) == [all, [.vibe], all, all, all, all, all])
     // Leaving out unplayed songs still finds every song's BPM, key and instruments.
-    let fewer = IdleQueue.batches(songs, examples: ["example"], vibesOfUnplayed: false)
-    #expect(fewer == Array(batches.prefix(5)))
-    #expect(IdleQueue.batches([songs[6]], examples: [], vibesOfUnplayed: true).isEmpty)
+    let fewer = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, hearsGenres: true, hearsUnplayed: false)
+    #expect(fewer.map(\.song) == items.map(\.song) && fewer.prefix(5) == items.prefix(5))
+    #expect(fewer.suffix(2).allSatisfy { $0.jobs == [.analysis, .instruments] })
+    // Without the model, a song that only lacks a vibe has nothing left to do.
+    #expect(!IdleQueue.items(songs, examples: [], hearsVibes: false, hearsGenres: true, hearsUnplayed: true).contains { $0.song == "unheard" || $0.jobs.contains(.vibe) })
+    #expect(IdleQueue.items([songs[6]], examples: [], hearsVibes: true, hearsGenres: true, hearsUnplayed: true).isEmpty)
+
+    // Songs whose tag says enough aren't listened to for their genre, nor is any without that model.
+    var tagged = songs[6]
+    (tagged.genre, tagged.genreVersion) = ("House", nil)
+    var untagged = tagged
+    untagged.genre = "Electronic"
+    func genreJobs(_ song: Track, hearsGenres: Bool) -> [Set<SongChecker.Job>] {
+        IdleQueue.items([song], examples: [], hearsVibes: true, hearsGenres: hearsGenres, hearsUnplayed: true).map(\.jobs)
+    }
+    #expect(genreJobs(tagged, hearsGenres: true).isEmpty && genreJobs(untagged, hearsGenres: true) == [[.genre]] && genreJobs(untagged, hearsGenres: false).isEmpty)
 
     // A file that was edited keeps its history and results until it is done again.
     var edited = track("done", bpm: nil, key: nil), old = songs[6]

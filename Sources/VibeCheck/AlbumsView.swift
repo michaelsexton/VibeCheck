@@ -99,6 +99,7 @@ struct AlbumDetail: View {
                 let length = Duration.seconds(album.duration).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
                 let about = [album.year.map(String.init), album.genre, count == 1 ? "1 song" : "\(count) songs", length]
                 Text(about.compactMap { $0 }.joined(separator: ", ")).foregroundStyle(.secondary)
+                VibeCheckButton(subject: .album, songs: album.tracks.map(\.id)).padding(.top, 4)
             }
             Spacer(minLength: 0)
             let current = player.albumID == album.id

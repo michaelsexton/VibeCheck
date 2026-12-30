@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 public struct MusicBrainz: Sendable {
@@ -128,7 +127,7 @@ public struct MusicBrainz: Sendable {
     }
 
     static func challenge(for verifier: String) -> String {
-        Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
+        Hash.sha256(Data(verifier.utf8)).base64URL
     }
 
     public func refreshIfNeeded(_ credentials: Credentials.MusicBrainz) async throws -> Credentials.MusicBrainz {

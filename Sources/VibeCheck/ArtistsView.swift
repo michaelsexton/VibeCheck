@@ -54,6 +54,7 @@ private struct ArtistDetail: View {
                         Text(genres.joined(separator: ", ")).foregroundStyle(.secondary)
                     }
                     OwnershipTag(isOwned: true).padding(.top, 4)
+                    VibeCheckButton(subject: .artist, songs: library.tracks(byArtistID: artist.id).map(\.id)).padding(.top, 4)
                 }
                 similar
                 if let relations = report?.relations, !relations.isEmpty { connections(relations) }

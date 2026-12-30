@@ -7,10 +7,11 @@ enum Idle {
     static let quietTime: TimeInterval = 5 * 60
 
     static var isIdle: Bool {
-        let process = ProcessInfo.processInfo
-        return (sinceInput >= quietTime || CGDisplayIsAsleep(CGMainDisplayID()) != 0) && isPluggedIn
-            && !process.isLowPowerModeEnabled && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        (sinceInput >= quietTime || CGDisplayIsAsleep(CGMainDisplayID()) != 0) && hasPower
+            && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
     }
+
+    static var hasPower: Bool { isPluggedIn && !ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     /// Seconds since the keyboard, mouse or trackpad was last used in any app.
     static var sinceInput: TimeInterval {

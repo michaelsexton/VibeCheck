@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 public struct LastFM: Sendable {
@@ -29,7 +28,7 @@ public struct LastFM: Sendable {
 
     static func signature(_ parameters: [String: String], secret: String) -> String {
         let text = parameters.sorted { $0.key < $1.key }.map { $0.key + $0.value }.joined() + secret
-        return Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        return Hash.md5(Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     func similar(to artist: String) async throws -> [SimilarArtist] {

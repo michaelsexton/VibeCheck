@@ -1,7 +1,7 @@
+#if canImport(Darwin)
 import Accelerate
 
-/// Real-input FFT that owns its buffers. Not thread-safe; create one per analysis.
-final class RealFFT {
+final class AppleFFT: FourierTransform {
     let size: Int
     private let log2n: vDSP_Length
     private let setup: FFTSetup
@@ -24,7 +24,6 @@ final class RealFFT {
 
     deinit { vDSP_destroy_fftsetup(setup) }
 
-    /// Hann-windowed magnitude spectrum of `size` samples from `offset`, into `size / 2` bins.
     func magnitudes(of samples: [Float], at offset: Int, into output: inout [Float]) {
         samples.withUnsafeBufferPointer {
             vDSP_vmul($0.baseAddress! + offset, 1, window, 1, &windowed, 1, vDSP_Length(size))
@@ -35,7 +34,6 @@ final class RealFFT {
         }
     }
 
-    /// Linear autocorrelation for lags `0..<size / 2`. `signal` must fit in half the FFT size.
     func autocorrelation(of signal: [Float]) -> [Float] {
         precondition(signal.count <= size / 2)
         windowed = signal + [Float](repeating: 0, count: size - signal.count)
@@ -68,3 +66,4 @@ final class RealFFT {
         }
     }
 }
+#endif

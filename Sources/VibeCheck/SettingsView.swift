@@ -25,7 +25,14 @@ private struct GeneralSettings: View {
                 LabeledContent("Instruments found", value: "\(library.instrumentsCount.formatted()) of \(library.trackCount.formatted())")
                 if library.canHearVibes {
                     LabeledContent("Vibes heard", value: "\(library.heardCount.formatted()) of \(library.trackCount.formatted())")
-                    Toggle("Hear the vibe of songs I haven’t played", isOn: $library.hearsUnplayed)
+                }
+                if library.canSuggestGenres {
+                    let genres = library.vagueGenres
+                    LabeledContent("Genres checked", value: "\(genres.heard.formatted()) of \(genres.all.formatted())")
+                        .help("For songs with no genre tag, or a vague one such as “Electronic”. The tags themselves aren’t changed.")
+                }
+                if library.canHearVibes || library.canSuggestGenres {
+                    Toggle("Hear the vibe and genre of songs I haven’t played", isOn: $library.hearsUnplayed)
                 }
                 Text("This happens while the app is open, your Mac is plugged in and nobody has used it for \(Int(Idle.quietTime / 60)) minutes. Songs you’ve played come first.")
                     .font(.caption).foregroundStyle(.secondary)
