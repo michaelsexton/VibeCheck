@@ -27,8 +27,11 @@ final class CoreMLModel: SoundModel {
         // Copied directly, because going through MLShapedArray takes several times as long as CLAP does.
         let input = try MLMultiArray(shape: [1, NSNumber(value: samples)], dataType: .float32)
         input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, _ in
-            let rest = buffer.update(fromContentsOf: audio.prefix(buffer.count))
-            buffer[rest...].update(repeating: 0)
+            // Plain loops on purpose: with `update(fromContentsOf:)` and `update(repeating:)`, release builds by Swift 6.3 made this
+            // throw an error that didn't exist whenever there was silence to add, which crashed on songs under 30 seconds.
+            let known = min(audio.count, buffer.count)
+            for i in 0..<known { buffer[i] = audio[i] }
+            for i in known..<buffer.count { buffer[i] = 0 }
         }
         return try MLDictionaryFeatureProvider(dictionary: ["audio": input])
     }

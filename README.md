@@ -8,10 +8,16 @@ song, and finds similar artists. It never changes your music files.
 ![A song's page in VibeCheck, with its waveform, key, vibe, instruments and songs that mix well](docs/screenshot.webp)
 
     scripts/build-app.sh     # builds "build/VibeCheck.app"
+    scripts/get-models.sh    # only downloads and converts the models
     scripts/test.sh          # runs the tests
     swift scripts/make-icon.swift   # redraws the app icon after editing that script
 
 Needs macOS 14 and the Xcode Command Line Tools; full Xcode is not required.
+
+The two models that hear vibes and genres are not in version control. The first build downloads them from Hugging Face (1.1 GB)
+and converts them to Core ML, which needs an Apple silicon Mac and about 5 GB free while it runs; what is left is 310 MB in `Models`.
+Later builds reuse them. `scripts/build-app.sh --without-models` skips this, and the app then does without vibes and suggested genres.
+MAEST, the one for genres, is for non-commercial use only.
 
 ## Services
 
@@ -95,7 +101,7 @@ in Songs uses them; a song counts as dark, say, if it is in the darkest third.
 
 They come from CLAP, a model that matches music with descriptions of it. It runs on this Mac and
 averages eight ten-second excerpts per song. The model (140 MB) is not in version control. Without
-it the app still builds, minus these features; `scripts/convert-clap.py` explains how to make it.
+it the app still builds, minus these features; `scripts/get-models.sh` makes it.
 Converted and original agree closely on a 360-song library (median similarity 0.999).
 
 The scales are pairs of descriptions in that script, chosen by checking 22,000 songs against their genre tags and instruments;
@@ -164,7 +170,7 @@ They come from MAEST, a model trained on 519 Discogs styles, which averages thre
 songs from 26 genres, its first guess matched the tag 57% of the time against 43% for a classifier trained on CLAP and this library's
 tags. Songs it isn't sure about get no suggestion. `GenreGuess` places its styles on the genre map.
 
-The model (170 MB) is not in version control; `scripts/convert-maest.py` explains how to make it. The Music Technology Group in Barcelona
+The model (170 MB) is not in version control; `scripts/get-models.sh` makes it. The Music Technology Group in Barcelona
 licenses its models for non-commercial use only (CC BY-NC-SA 4.0), so leave it out of any copy you sell.
 
 ## Large libraries
