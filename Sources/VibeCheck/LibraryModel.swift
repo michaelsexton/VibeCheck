@@ -1,6 +1,7 @@
 import AppKit
 import MusicCore
 import Observation
+import SwiftUI
 import UniformTypeIdentifiers
 
 enum VibeNaming: Equatable {
@@ -554,7 +555,7 @@ final class LibraryModel {
         return hasher.finalize()
     }
 
-    /// The vibe's examples in the best order, with songs in between. `refresh` looks again at songs analyzed since.
+    /// Songs that lead from each of the vibe's examples to the next. `refresh` looks again at songs analyzed since.
     func mix(for vibe: CustomVibe, halfAndDouble: Bool, refresh: Bool = false) async -> VibeMix {
         let source = mixSource(for: vibe, halfAndDouble: halfAndDouble)
         if !refresh, let known = mixes[vibe.id], known.from == source { return known.mix }
@@ -588,8 +589,7 @@ final class LibraryModel {
             guard await panel.begin() == .OK, let url = panel.url else { return }
             var songs: [Track]
             if vibe.isMix == true {
-                let mix = await mix(for: vibe, halfAndDouble: UserDefaults.standard.bool(forKey: "mixHalfAndDouble"))
-                songs = mix.songs + mix.unplaced
+                songs = await mix(for: vibe, halfAndDouble: UserDefaults.standard.bool(forKey: "mixHalfAndDouble")).songs
             } else {
                 songs = await vibe.examples.compactMap { tracks[$0] } + matches(for: vibe)
             }
@@ -654,6 +654,17 @@ final class LibraryModel {
     }
 
     func remove(_ songs: Set<Track.ID>, from id: CustomVibe.ID) { changeVibe(id) { $0.examples.removeAll(where: songs.contains) } }
+
+    /// Puts a vibe's examples in another order. `shown` are those the user sees, which leaves out any whose files are missing.
+    func moveExamples(_ shown: [Track.ID], from: IndexSet, to: Int, in id: CustomVibe.ID) {
+        var moved = shown
+        moved.move(fromOffsets: from, toOffset: to)
+        let places = Set(shown)
+        changeVibe(id) { vibe in
+            var next = moved.makeIterator()
+            vibe.examples = vibe.examples.map { places.contains($0) ? next.next() ?? $0 : $0 }
+        }
+    }
 
     func deleteVibe(_ id: CustomVibe.ID) {
         customVibes.removeAll { $0.id == id }

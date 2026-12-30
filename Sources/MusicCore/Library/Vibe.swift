@@ -28,9 +28,9 @@ public enum VibeScale: String, CaseIterable, Sendable {
 public struct CustomVibe: Identifiable, Codable, Hashable, Sendable {
     public let id: UUID
     public var name: String
-    /// Kept even while a song is missing, in case its folder comes back.
+    /// In the user's order. Kept even while a song is missing, in case its folder comes back.
     public var examples: [Track.ID]
-    /// Whether to show the examples as a mix, with songs in between that lead from one to the next. Nil is no.
+    /// Whether to suggest songs that lead from each example to the next, rather than those most like them. Nil is no.
     public var isMix: Bool?
 
     public init(id: UUID = UUID(), name: String, examples: [Track.ID] = []) {

@@ -106,12 +106,15 @@ been done before, without waiting for the Mac to be idle or plugged in.
 Under My Vibes you can name a vibe and give it example songs; the app lists the songs closest to what
 the examples share. Adding good matches as examples sharpens it.
 
-VibeMix, a switch on a vibe's page, turns the examples into a mix. It puts them in the order that leaves the smallest gaps, from
-slow to fast, and fills each gap with songs from the library so that every song starts within ±6% of the tempo the last one ended at and in a key that mixes
-with it. Among the songs that fit, it prefers those whose vibe and genre lie between the two examples, and different artists. From 90 BPM in B major to 110 in
-A minor takes five songs. A mix stays as it is until its examples change or you press Refresh.
+Drag the example songs into any order; double-click a song to open its page.
 
-Export to Playlist, on a vibe's page or by right-clicking it, saves the examples and the songs listed after them, or the VibeMix if that's on. M3U8
+VibeMix, a switch on a vibe's page, picks the songs under "More like these" to fill the gaps between the examples, in the order
+they're in. Each song starts within ±6% of the tempo the last one ended at and in a key that mixes with it. Among those that fit, it
+prefers songs whose vibe and genre lie between the two examples, and different artists. From 90 BPM in B major to 110 in A minor takes five
+songs. After the last example come some that would mix well next. The picks stay until the examples or their order change, or you press Refresh.
+
+Export to Playlist, on a vibe's page or by right-clicking it, saves the examples and the songs listed after them, or with VibeMix on, the examples with the songs that fill
+the gaps between them. M3U8
 opens in most DJ apps; in rekordbox, use File > Import > Import Playlist. The rekordbox XML also has each song's BPM and
 key, but can't be imported that way: choose it in Preferences > Advanced > Database > rekordbox xml, and show it
 with Preferences > View > Layout > rekordbox xml. Both point to the files

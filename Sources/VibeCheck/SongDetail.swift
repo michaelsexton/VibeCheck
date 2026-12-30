@@ -264,7 +264,8 @@ struct SongRow: View {
     /// How its genre compares.
     var genre: GenreMatch?
     let tempo: String?
-    let open: () -> Void
+    /// Nil in lists that open songs with a double-click instead.
+    var open: (() -> Void)?
     let play: () -> Void
 
     var body: some View {
@@ -272,36 +273,41 @@ struct SongRow: View {
             Button(action: play) { Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 16) }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .accessibilityLabel(playing ? "Pause \(track.title)" : "Play \(track.title)")
-            Button(action: open) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(track.title).lineLimit(1)
-                        Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(note)
-                        if let starts { Text(starts).help("\(starts). Songs are matched by how they start and end, which can differ from the BPM or key they have most of the time.") }
-                        if let vibe { Text(vibe).help(vibe) }
-                        if let genre {
-                            let names = genre.genres.joined(separator: ", ")
-                            Text("\(genre.closeness.label): \(names)")
-                                .help(genre.isFromArtist ? "\(names), going by the artist’s other songs because this one has no genre tag" : names)
-                        }
-                    }
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 175, alignment: .leading)
-                    HStack(spacing: 6) {
-                        BPMCell(track: track, preferTags: preferTags)
-                        if let tempo { Text(tempo).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
-                    }
-                    .frame(width: 130, alignment: .leading)
-                    KeyCell(track: track, preferTags: preferTags).frame(width: 125, alignment: .leading)
-                }
-                .contentShape(Rectangle())
+            if let open {
+                Button(action: open) { details }.buttonStyle(.plain).help("Show song info")
+            } else {
+                details
             }
-            .buttonStyle(.plain).help("Show song info")
         }
         .padding(.vertical, 2)
+    }
+
+    private var details: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title).lineLimit(1)
+                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(note)
+                if let starts { Text(starts).help("\(starts). Songs are matched by how they start and end, which can differ from the BPM or key they have most of the time.") }
+                if let vibe { Text(vibe).help(vibe) }
+                if let genre {
+                    let names = genre.genres.joined(separator: ", ")
+                    Text("\(genre.closeness.label): \(names)")
+                        .help(genre.isFromArtist ? "\(names), going by the artist’s other songs because this one has no genre tag" : names)
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 175, alignment: .leading)
+            HStack(spacing: 6) {
+                BPMCell(track: track, preferTags: preferTags)
+                if let tempo { Text(tempo).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .frame(width: 130, alignment: .leading)
+            KeyCell(track: track, preferTags: preferTags).frame(width: 125, alignment: .leading)
+        }
+        .contentShape(Rectangle())
     }
 }
 
