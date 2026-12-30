@@ -37,6 +37,20 @@ public struct VibeMix: Sendable {
     /// Every song that was picked from the library.
     public var picks: [Track] { (previous + gaps.flatMap { $0.steps ?? [] } + next).map(\.track) }
 
+    /// The user's songs with some of the picks added where they are in the mix, and any others at the end.
+    public func adding(_ ids: Set<Track.ID>, to examples: [Track.ID]) -> [Track.ID] {
+        var result = examples, left = ids.subtracting(examples)
+        func insert(_ steps: [Step], before next: Track) {
+            let added = steps.map(\.id).filter(left.contains)
+            guard !added.isEmpty, let place = result.firstIndex(of: next.id) else { return }
+            result.insert(contentsOf: added, at: place)
+            left.subtract(added)
+        }
+        if let first { insert(previous, before: first) }
+        for gap in gaps { insert(gap.steps ?? [], before: gap.to) }
+        return result + left.sorted()
+    }
+
     public init() {}
 
     /// Edits and intros make poor bridges, and so do whole mixes.

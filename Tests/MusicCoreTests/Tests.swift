@@ -436,6 +436,13 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let before = swap(first, first.previous[2].id, library)!.mix
     #expect(before.previous.count == 10 && !first.picks.contains(before.previous[2].track) && before.songs == first.songs && Set(before.previous.map(\.track.artist)).count == 10)
     #expect(before.next.map(\.id) == first.next.map(\.id) && before.gaps[0].steps!.map(\.id) == first.gaps[0].steps!.map(\.id))
+    // Picks are added where they are in the mix, in its order, and the user's songs stay in theirs.
+    let three = mix([fast, unknown, slow, song("other", 108, "Am")], library), own = ["fast", "unknown", "slow", "other"]
+    let (one1, two2) = (three.gaps[0].steps!.map(\.id), three.gaps[1].steps!.map(\.id))
+    #expect(three.adding([one1[1]], to: own) == ["fast", "unknown", one1[1], "slow", "other"])
+    #expect(three.adding(Set(one1 + two2), to: own) == three.songs.map(\.id))
+    #expect(three.adding([three.next[0].id, two2[0], three.previous[4].id, "slow"], to: own) == [three.previous[4].id, "fast", "unknown", "slow", two2[0], "other", three.next[0].id])
+    #expect(VibeMix().adding(["b", "a", "slow"], to: own) == own + ["a", "b"] && three.adding([one1[0]], to: ["fast"]) == ["fast", one1[0]])
     // How a song ends is what counts, not how it starts, and it's the start of the first song that it leads into.
     var arriving = song("arriving", 75, "3A"), leaving = song("leaving", 100, "8A"), opener = song("opener", 128, "1A")
     (arriving.ending, leaving.ending) = (SongEdge(bpm: 100, key: MusicalKey(parsing: "8A")), SongEdge(bpm: 75, key: MusicalKey(parsing: "3A")))

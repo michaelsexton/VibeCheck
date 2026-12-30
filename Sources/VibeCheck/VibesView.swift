@@ -106,12 +106,7 @@ struct VibeDetail: View {
         }
     }
 
-    /// Songs suggested before the first example go there, and others after the last.
-    private func add(_ ids: Set<Track.ID>) {
-        let leading = isMix ? ids.intersection(mix?.previous.map(\.id) ?? []) : []
-        if !leading.isEmpty { library.add(leading, to: vibe.id, before: mix?.first?.id) }
-        if leading.count < ids.count { library.add(ids.subtracting(leading), to: vibe.id) }
-    }
+    private func add(_ ids: Set<Track.ID>) { library.add(ids, to: vibe.id, in: isMix ? mix ?? VibeMix() : VibeMix()) }
 
     private func swap(_ id: Track.ID) {
         isPicking = true
@@ -199,7 +194,7 @@ struct VibeDetail: View {
                 .help(unswappable.contains(step.id) ? "No other song in your library fits here" : "Swap this song for the next best one that fits here")
                 .accessibilityLabel("Swap for another song: \(step.track.title)")
             Button { add([step.id]) } label: { Image(systemName: "plus.circle").font(.title3) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).help("Add as an example").accessibilityLabel("Add as an example: \(step.track.title)")
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Add as an example, in this place").accessibilityLabel("Add as an example: \(step.track.title)")
         }
         .tag(step.id)
     }
