@@ -1,20 +1,18 @@
 import Foundation
 
-/// A quality that songs have more or less of, usually with an opposite.
+/// A quality that songs have more or less of, and its opposite.
 public enum VibeScale: String, CaseIterable, Sendable {
-    case dark, intense, dreamy, groovy, tense, hyped, live
+    case dark, euphoric, intense, groovy, epic, organic
 
     public var high: String { rawValue.capitalized }
-    /// Nil if a song at this end merely lacks the quality, which says little about how it does sound.
-    public var low: String? {
+    public var low: String {
         switch self {
         case .dark: "Bright"
+        case .euphoric: "Melancholic"
         case .intense: "Calm"
-        case .dreamy: "Punchy"
-        case .groovy: nil
-        case .tense: "Relaxed"
-        case .hyped: "Introspective"
-        case .live: "Electronic"
+        case .groovy: "Airy"
+        case .epic: "Minimal"
+        case .organic: "Synthetic"
         }
     }
 
@@ -22,12 +20,11 @@ public enum VibeScale: String, CaseIterable, Sendable {
     func comparative(high: Bool) -> String {
         switch self {
         case .dark: high ? "darker" : "brighter"
+        case .euphoric: high ? "more euphoric" : "more melancholic"
         case .intense: high ? "more intense" : "calmer"
-        case .dreamy: high ? "dreamier" : "punchier"
-        case .groovy: high ? "groovier" : "less groovy"
-        case .tense: high ? "tenser" : "more relaxed"
-        case .hyped: high ? "more hyped" : "more introspective"
-        case .live: high ? "more live" : "more electronic"
+        case .groovy: high ? "groovier" : "airier"
+        case .epic: high ? "more epic" : "more minimal"
+        case .organic: high ? "more organic" : "more synthetic"
         }
     }
 
@@ -35,10 +32,10 @@ public enum VibeScale: String, CaseIterable, Sendable {
     /// at one were also at the other; chance would make it a third.
     static func overlap(_ a: (scale: VibeScale, high: Bool), _ b: (scale: VibeScale, high: Bool)) -> Bool {
         switch Set([a.scale, b.scale]) {
-        // Intense and tense, calm and relaxed.
-        case [.intense, .tense]: a.high == b.high
-        // Intense and hyped, but calm songs needn't be introspective.
-        case [.intense, .hyped]: a.high && b.high
+        // Euphoric and bright, melancholic and dark.
+        case [.euphoric, .dark]: a.high != b.high
+        // Euphoric and groovy, but airy songs needn't be melancholic.
+        case [.euphoric, .groovy]: a.high && b.high
         default: false
         }
     }
@@ -168,14 +165,16 @@ public struct VibeIndex: Sendable {
         return high ? place >= Self.clearly : place <= 1 - Self.clearly
     }
 
-    /// The qualities a song has most clearly, such as ["Dark", "Dreamy"], leaving out any that repeat each other or the genre.
+    /// The qualities a song has most clearly, such as ["Dark", "Airy"], leaving out any that repeat each other or the genre.
     public func description(of id: Track.ID, genre: String? = nil) -> [String] {
         let named = Set((genre ?? "").lowercased().split { !$0.isLetter }.map(String.init))
-        // "Electronic house" says nothing new, and "live house" sounds like a contradiction.
-        let isElectronic = GenreMap.genres(in: genre).contains(where: GenreMap.isElectronic)
+        // "Synthetic house" says nothing new, and "organic house" sounds like a contradiction.
+        let genres = GenreMap.genres(in: genre), isElectronic = genres.contains(where: GenreMap.isElectronic)
+        // Rock is expected to be played by people, so only the opposite is worth saying.
+        let isRock = genres.contains(where: GenreMap.isRock)
         let found = VibeScale.allCases.compactMap { scale -> Quality? in
             guard let place = place(of: id, on: scale), let word = place >= Self.clearly ? scale.high : place <= 1 - Self.clearly ? scale.low : nil,
-                  !named.contains(word.lowercased()), !(scale == .live && isElectronic) else { return nil }
+                  !named.contains(word.lowercased()), !(scale == .organic && (isElectronic || isRock && place > 0.5)) else { return nil }
             return Quality(word: word, scale: scale, high: place > 0.5, strength: abs(place - 0.5))
         }
         let chosen = Self.strongest(found, limit: Self.wordsToDescribe)
@@ -183,7 +182,7 @@ public struct VibeIndex: Sendable {
         return chosen.map(\.word) == ["Dark", "Intense"] ? ["Menacing"] : chosen.map(\.word)
     }
 
-    /// A phrase such as "Dark, dreamy trip hop", or nil if the song hasn't been placed.
+    /// A phrase such as "Dark, airy trip hop", or nil if the song hasn't been placed.
     public func summary(of id: Track.ID, genre: String?) -> String? {
         guard contains(id), !places.isEmpty else { return nil }
         let genre = genre.flatMap(GenreName.inSentence)
@@ -216,8 +215,8 @@ public struct VibeIndex: Sendable {
     }
 
     /// From 0 for none of the scales to 3 for all of them, however many there are, so that adding
-    /// scales neither makes "Same vibe" rare nor makes genre matter less.
-    private func steps(_ differing: Int) -> Int { Int((Double(differing * 3) / Double(max(places.count, 1))).rounded()) }
+    /// scales neither makes "Same vibe" rare nor makes genre matter less. Halves go down, so one scale in six is none.
+    private func steps(_ differing: Int) -> Int { Int((Double(differing * 3) / Double(max(places.count, 1)) - 0.5).rounded(.up)) }
 
     private struct Quality {
         let word: String

@@ -275,7 +275,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(index.comparison(of: "20", with: "10") == "Darker, more intense")
     #expect(index.comparison(of: "00", with: "10") == "Brighter, calmer")
     // A scale the model has no wording for says nothing.
-    #expect(index.place(of: "20", on: .tense) == nil)
+    #expect(index.place(of: "20", on: .epic) == nil)
     #expect(index.comparison(of: "12", with: "10") == "Same vibe" && index.comparison(of: "none", with: "10") == nil)
     // The closest vibes move to the front; among equals the closest tempo still leads.
     let mixes = MixMatch.find(for: track("10", bpm: 100, key: "8A"), in: [
@@ -306,29 +306,34 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let up: [[Float]] = [[-1, 1]], down: [[Float]] = [[1, -1]]
     // Song 20 is at the high end of every scale but the last, and song 00 at the low end.
     var scales = Dictionary(uniqueKeysWithValues: VibeScale.allCases.map { ($0.rawValue, up) })
-    scales["live"] = down
+    scales["organic"] = down
     let index = VibeIndex(songs, scales: scales)
     // Only so many words are used, and none that repeats the genre.
-    #expect(index.description(of: "20") == ["Menacing"])
-    #expect(index.comparison(of: "20", with: "00") == "Darker, more intense")
+    #expect(index.description(of: "20") == ["Dark", "Euphoric"])
+    #expect(index.comparison(of: "20", with: "00") == "Darker, more euphoric")
     // Nor two words that say much the same. Opposite ends of the same scales can still go together.
     func words(_ high: [VibeScale], _ low: [VibeScale] = [], genre: String? = nil) -> [String] {
         let scales = high.map { ($0.rawValue, up) } + low.map { ($0.rawValue, down) }
         return VibeIndex(songs, scales: Dictionary(uniqueKeysWithValues: scales)).description(of: "20", genre: genre)
     }
-    #expect(words([.intense, .tense]) == ["Intense"] && words([], [.intense, .tense]) == ["Calm"])
-    #expect(words([.intense, .hyped]) == ["Intense"] && words([], [.intense, .hyped]) == ["Calm", "Introspective"])
-    #expect(words([.dark], [.hyped]) == ["Dark", "Introspective"] && words([.dark, .hyped]) == ["Dark", "Hyped"])
-    #expect(words([.tense], [.intense]) == ["Calm", "Tense"] && words([.dark, .tense]) == ["Dark", "Tense"])
+    #expect(words([.euphoric], [.dark]) == ["Bright"] && words([.dark], [.euphoric]) == ["Dark"])
+    #expect(words([.dark, .euphoric]) == ["Dark", "Euphoric"] && words([], [.dark, .euphoric]) == ["Bright", "Melancholic"])
+    #expect(words([.euphoric, .groovy]) == ["Euphoric"] && words([], [.euphoric, .groovy]) == ["Melancholic", "Airy"])
+    #expect(words([.groovy], [.euphoric]) == ["Melancholic", "Groovy"] && words([], [.intense, .epic]) == ["Calm", "Minimal"])
     // A word that is left out makes room for the next.
-    #expect(words([.intense, .tense, .live]) == ["Intense", "Live"])
-    // An electronic genre needs neither "electronic" nor "live".
-    #expect(words([.live], genre: "Electronic").isEmpty && words([], [.live], genre: "Deep House").isEmpty)
-    #expect(words([.live], genre: "Funk") == ["Live"] && words([], [.live], genre: "Hip Hop") == ["Electronic"])
-    let electronic = VibeIndex(songs, scales: ["live": down, "tense": up])
-    #expect(electronic.summary(of: "20", genre: "House") == "Tense house")
-    #expect(electronic.summary(of: "20", genre: "Hip Hop") == "Tense, electronic hip hop")
-    #expect(electronic.summary(of: "20", genre: "Electronic") == "Tense electronic music")
+    #expect(words([.euphoric, .groovy, .organic]) == ["Euphoric", "Organic"])
+    // An electronic genre needs neither "synthetic" nor "organic".
+    #expect(words([.organic], genre: "Electronic").isEmpty && words([], [.organic], genre: "Deep House").isEmpty)
+    #expect(words([.organic], genre: "Funk") == ["Organic"] && words([], [.organic], genre: "Hip Hop") == ["Synthetic"])
+    // Rock is organic anyway, but synthetic rock is worth pointing out.
+    for rock in ["Rock", "Indie Rock", "Punk", "Heavy Metal", "Shoegaze", "New Wave"] {
+        #expect(words([.organic], genre: rock).isEmpty && words([], [.organic], genre: rock) == ["Synthetic"])
+    }
+    #expect(words([.intense, .organic, .epic], genre: "Rock") == ["Intense", "Epic"])
+    let electronic = VibeIndex(songs, scales: ["organic": down, "epic": up])
+    #expect(electronic.summary(of: "20", genre: "House") == "Epic house")
+    #expect(electronic.summary(of: "20", genre: "Hip Hop") == "Epic, synthetic hip hop")
+    #expect(electronic.summary(of: "20", genre: "Electronic") == "Epic electronic music")
     // Songs 0 and 8 are far apart along the first axis but next to each other along the second.
     var spread = VibeVectors()
     for i in 0..<21 {
@@ -336,11 +341,11 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
         spread.append(String(format: "%02d", i), [x, y, (1 - x * x - y * y).squareRoot()])
     }
     scales = Dictionary(uniqueKeysWithValues: VibeScale.allCases.map { ($0.rawValue, [[0, 1, 0]]) })
-    scales["tense"] = [[1, 0, 0]]
-    // One scale in seven is still the same vibe, but two aren't.
+    scales["epic"] = [[1, 0, 0]]
+    // One scale in six is still the same vibe, but two aren't.
     #expect(VibeIndex(spread, scales: scales).comparison(of: "08", with: "00") == "Same vibe")
-    scales["hyped"] = [[1, 0, 0]]
-    #expect(VibeIndex(spread, scales: scales).comparison(of: "08", with: "00") == "Tenser, more hyped")
+    scales["organic"] = [[1, 0, 0]]
+    #expect(VibeIndex(spread, scales: scales).comparison(of: "08", with: "00") == "More epic, more organic")
 }
 
 @Test func libraryMovesToTheNewName() async throws {

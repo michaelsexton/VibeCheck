@@ -94,8 +94,8 @@ left out because synth bass is mistaken for it, and drums because nearly every s
 
 ## Vibe
 
-Each song is placed on seven scales: bright to dark, calm to intense, punchy to dreamy, relaxed to tense, introspective to
-hyped, electronic to live (played by a band, not a concert recording), and how groovy it is, which has no opposite. Places
+Each song is placed on six scales: bright to dark, melancholic to euphoric, calm to intense, airy to groovy, minimal to
+epic, and synthetic (sequenced on machines) to organic (played by people). Places
 are relative to your library, so they shift as it grows, and need at least 20 songs. The Vibe filter
 in Songs uses them; a song counts as dark, say, if it is in the darkest third.
 
@@ -104,14 +104,14 @@ averages eight ten-second excerpts per song. The model (140 MB) is not in versio
 it the app still builds, minus these features; `scripts/get-models.sh` makes it.
 Converted and original agree closely on a 360-song library (median similarity 0.999).
 
-The scales are pairs of descriptions in that script, chosen by checking 22,000 songs against their genre tags and instruments;
-others, such as warm to cold, gave different results depending on the wording. A short listening test favored them only slightly,
+The scales are pairs of descriptions in that script, chosen on a 360-song library, mostly electronic, by how little they repeat
+each other and whether another wording gives similar results; retro to futuristic, for one, failed that. They haven't been through a listening test,
 so take the words as a good guess. `--only-scales` changes them without listening to any song again.
 
-The song page describes a song in words, with its genre ("Dark, dreamy trip hop"), using the two that stand out most. Words that say much the same, such as intense and tense, aren't
-used together, "menacing" stands for dark and intense, and electronic genres aren't also called electronic or live. Mixes well
+The song page describes a song in words, with its genre ("Dark, airy trip hop"), using the two that stand out most. Words that say much the same, such as euphoric and bright, aren't
+used together, "menacing" stands for dark and intense, and electronic genres aren't also called synthetic or organic, nor rock genres (or new wave) organic. Mixes well
 says how each match compares: "Darker, calmer" where they are at least a third of the
-library apart on a scale, naming the two biggest differences, or "Same vibe" if they are on at most one of the seven. Matches closest in vibe and genre come first, and equally close ones go by tempo and key.
+library apart on a scale, naming the two biggest differences, or "Same vibe" if they are on at most one of the six. Matches closest in vibe and genre come first, and equally close ones go by tempo and key.
 
 Genres are compared with a hand-drawn map of which ones border on each other (`GenreMap`): chillwave is close to dream pop
 and synthpop, related to shoegaze, and far from death metal. It copes with different spellings and with several genres in one tag. A

@@ -23,21 +23,24 @@ SAMPLES = 480_000  # 10 seconds at 48 kHz
 # Each scale is (high end, low end), described two ways. The two are averaged so that
 # neither wording's quirks decide a song's place.
 SCALES = {
-    "dark": [("dark, gloomy music", "bright, cheerful music"),
-             ("a brooding, melancholic song", "a happy, sunny, uplifting song")],
-    "intense": [("intense, aggressive, high energy music", "calm, relaxing, peaceful music"),
-                ("a loud, driving, powerful track", "a quiet, soothing, mellow track")],
-    "dreamy": [("dreamy, ethereal, floating music", "punchy, hard-hitting, direct music"),
-               ("hazy atmospheric soundscape", "a tight, dry, upfront track")],
-    # The app names only the high end. Songs at the other are as different as ambient and hardcore.
-    "groovy": [("funky, groovy music that makes you dance", "dreamy, ethereal, floating music"),
-               ("a tight rhythmic dance groove", "hazy atmospheric soundscape")],
-    "tense": [("tense, anxious, suspenseful music", "relaxed, laid-back, easygoing music"),
-              ("a nervous unsettling track", "a chilled lazy sunny track")],
-    "hyped": [("triumphant, confident, victorious music", "sad, heartbroken, sorrowful music"),
-              ("a proud swaggering anthem", "a lonely tearful ballad")],
-    "live": [("acoustic music played on real instruments", "electronic music made with synthesizers"),
-             ("an unplugged acoustic recording of a live band", "a synthetic computer-made electronic track")],
+    "dark": [("Dark, ominous, moody music with a mysterious, brooding atmosphere",
+              "Bright, sunny, optimistic music with shimmering melodies"),
+             ("Brooding, sinister, shadowy music", "Light, breezy, sparkling music")],
+    "euphoric": [("Happy, joyful, uplifting music with a cheerful, celebratory mood",
+                  "Melancholic, somber, wistful music with a sad and introspective mood"),
+                 ("Euphoric feel-good music that makes you smile", "Sorrowful, reflective, emotional music that makes you think")],
+    "intense": [("Aggressive, intense, heavy music with distorted sounds, loud drums, and raw energy",
+                 "Calm, soft, soothing music with warm harmonies and a delicate touch"),
+                ("Harsh, abrasive, noisy music with pounding drums and distortion", "Gentle, calm, peaceful music with clean, warm sounds")],
+    "groovy": [("Groovy, funky, danceable music with a catchy bassline", "Airy, floating, atmospheric music with sustained pads"),
+               ("Funky music with a tight bassline and irresistible groove", "Airy, drifting, ethereal soundscape")],
+    "epic": [("Epic, dramatic, sweeping cinematic music with grand orchestration and powerful buildup",
+              "Intimate, stripped-back, minimal bedroom recording with sparse instrumentation"),
+             ("Grand, majestic film score music that builds to a huge climax", "Small, quiet, sparse home recording with very few instruments")],
+    "organic": [("Organic, down to earth music performed by human musicians on guitar, bass, piano and live drums",
+                 "Synthetic, sequenced electronic music made with synthesizers, drum machines and computers"),
+                ("Natural, human music played by a live band on acoustic and electric instruments",
+                 "Programmed, machine-made electronic music built from synths, samples and sequencers")],
 }
 
 

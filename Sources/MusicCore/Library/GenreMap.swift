@@ -219,6 +219,9 @@ public enum GenreMap {
         ["electronic", "dance"].contains(genre) || parsed.genres[genre]?.parents.contains("electronic") == true
     }
 
+    /// Whether a genre is a kind of rock, including new wave, which is also pop.
+    static func isRock(_ genre: String) -> Bool { genre == "rock" || parsed.genres[genre]?.parents.contains("rock") == true }
+
     static func isBroad(_ genre: String) -> Bool { parsed.genres[genre]?.parents.contains(broad) == true }
 
     /// Nil if either list is empty. Songs with several genres are as close as those are on average,
