@@ -714,8 +714,12 @@ final class LibraryModel {
 
     func renameVibe(_ id: CustomVibe.ID, to name: String) { changeVibe(id) { $0.name = name } }
 
-    func add(_ songs: some Sequence<Track.ID>, to id: CustomVibe.ID) {
-        changeVibe(id) { vibe in vibe.examples += Set(songs).subtracting(vibe.examples).sorted() }
+    /// Adds examples after the others, or before one of them.
+    func add(_ songs: some Sequence<Track.ID>, to id: CustomVibe.ID, before next: Track.ID? = nil) {
+        changeVibe(id) { vibe in
+            let place = next.flatMap(vibe.examples.firstIndex) ?? vibe.examples.endIndex
+            vibe.examples.insert(contentsOf: Set(songs).subtracting(vibe.examples).sorted(), at: place)
+        }
     }
 
     func remove(_ songs: Set<Track.ID>, from id: CustomVibe.ID) { changeVibe(id) { $0.examples.removeAll(where: songs.contains) } }

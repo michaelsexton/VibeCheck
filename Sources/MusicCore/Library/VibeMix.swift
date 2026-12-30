@@ -5,9 +5,9 @@ import Foundation
 public struct VibeMix: Sendable {
     public struct Step: Identifiable, Sendable {
         public let track: Track
-        /// How it follows from the song before.
+        /// How it follows from the song before, or for one of `previous`, how it compares with the song after.
         public let match: MixMatch
-        /// Its genre compared with the song before.
+        /// Its genre compared with that song.
         public let genre: GenreMatch?
         public var id: Track.ID { track.id }
     }
@@ -22,6 +22,9 @@ public struct VibeMix: Sendable {
     }
 
     public private(set) var gaps: [Gap] = []
+    /// The first of the user's songs, and some that it would mix well after.
+    public private(set) var first: Track?
+    public private(set) var previous: [Step] = []
     /// The last of the user's songs, and some that would mix well after it.
     public private(set) var last: Track?
     public private(set) var next: [Step] = []
@@ -32,7 +35,7 @@ public struct VibeMix: Sendable {
     /// Whether songs that were to be skipped had to be picked, because there weren't enough others.
     public private(set) var repeatsSkipped = false
     /// Every song that was picked from the library.
-    public var picks: [Track] { (gaps.flatMap { $0.steps ?? [] } + next).map(\.track) }
+    public var picks: [Track] { (previous + gaps.flatMap { $0.steps ?? [] } + next).map(\.track) }
 
     public init() {}
 
@@ -42,8 +45,8 @@ public struct VibeMix: Sendable {
     private static let spare = 3
     /// How many unfinished ways across a gap are followed at once.
     private static let width = 60
-    /// How many songs to suggest after the last one.
-    private static let nextCount = 10
+    /// How many songs to suggest before the first one, and after the last.
+    private static let edgeCount = 10
 
     /// `skipping` are songs to pick only where nothing else fits.
     public init(own: [Track], library: some Collection<Track>, skipping: [Track] = [], vibes: VibeIndex, songsByArtist: @escaping (Track) -> [Track],
@@ -73,16 +76,23 @@ public struct VibeMix: Sendable {
                 songs += bridge ?? []
             }
             songs.append(track)
+            if first == nil { first = track }
             last = track
         }
-        guard let last else { return }
-        var after = finder.next(after: last, avoiding: used.union(skipped), limit: Self.nextCount)
-        if after.count < Self.nextCount, !skipped.isEmpty {
-            let more = finder.next(after: last, avoiding: used.union(after.map(finder.name)), limit: Self.nextCount - after.count)
-            if !more.isEmpty { repeatsSkipped = true }
-            after += more
+        guard let first, let last else { return }
+        /// The best that aren't to be skipped, then the best of those if there aren't enough.
+        func suggest(_ find: (_ avoiding: Set<Int>, _ limit: Int) -> [Track]) -> [Track] {
+            var found = find(used.union(skipped), Self.edgeCount)
+            if found.count < Self.edgeCount, !skipped.isEmpty {
+                let more = find(used.union(found.map(finder.name)), Self.edgeCount - found.count)
+                if !more.isEmpty { repeatsSkipped = true }
+                found += more
+            }
+            used.formUnion(found.map(finder.name))
+            return found
         }
-        next = after.compactMap { finder.step($0, after: last) }
+        next = suggest { finder.next(after: last, avoiding: $0, limit: $1) }.compactMap { finder.step($0, after: last) }
+        previous = suggest { finder.previous(before: first, avoiding: $0, limit: $1) }.compactMap { finder.step($0, before: first) }
     }
 
     /// Puts the next best song in place of one that was picked, leaving the rest as it is. `skipping` are songs to pick only if
@@ -101,6 +111,12 @@ public struct VibeMix: Sendable {
             let others = next.map(\.track).filter { $0.id != id }
             guard let new = choose(finder.next(after: last, avoiding: used, notBy: others, limit: .max)), let step = finder.step(new.track, after: last) else { return nil }
             mix.next[i] = step
+            return (mix, new.ranOut)
+        }
+        if let first, let i = previous.firstIndex(where: { $0.id == id }) {
+            let others = previous.map(\.track).filter { $0.id != id }
+            guard let new = choose(finder.previous(before: first, avoiding: used, notBy: others, limit: .max)), let step = finder.step(new.track, before: first) else { return nil }
+            mix.previous[i] = step
             return (mix, new.ranOut)
         }
         for (g, gap) in gaps.enumerated() {
@@ -202,6 +218,10 @@ public struct VibeMix: Sendable {
 
         func step(_ track: Track, after before: Track) -> Step? {
             match(before, track).map { Step(track: track, match: $0, genre: genres.compare(track, with: before)) }
+        }
+
+        func step(_ track: Track, before after: Track) -> Step? {
+            match(track, after).map { Step(track: track, match: $0.reversed(from: track), genre: genres.compare(track, with: after)) }
         }
 
         /// How many mixes it takes at least to get from one tempo and key to another.
@@ -307,13 +327,28 @@ public struct VibeMix: Sendable {
         /// Songs that mix with this one and are most like it, one from each other artist.
         func next(after track: Track, avoiding used: Set<Int>, notBy others: [Track] = [], limit: Int) -> [Track] {
             guard let end = ends(of: track)?.end else { return [] }
-            let distance = distance(from: track)
-            var found: [(song: Int, cost: Double)] = []
+            var fitting: [(song: Int, cost: Double)] = []
             for (relation, choice) in choices(after: end) {
-                for song in choice where !used.contains(labels(song).name) {
-                    found.append((song, Self.cost(relation, change: songs[song].ends.start.bpm / end.bpm - 1) + distance(song)))
-                }
+                for song in choice { fitting.append((song, Self.cost(relation, change: songs[song].ends.start.bpm / end.bpm - 1))) }
             }
+            return mostLike(track, fitting, avoiding: used, notBy: others, limit: limit)
+        }
+
+        /// The same for songs that this one mixes with after them.
+        func previous(before track: Track, avoiding used: Set<Int>, notBy others: [Track] = [], limit: Int) -> [Track] {
+            guard let start = ends(of: track)?.start else { return [] }
+            var fitting: [(song: Int, cost: Double)] = []
+            for (song, one) in songs.enumerated() {
+                let change = start.bpm / one.ends.end.bpm - 1
+                guard abs(change) <= MixMatch.tempoRange + 1e-9, let relation = KeyRelation(from: one.ends.end.key, to: start.key) else { continue }
+                fitting.append((song, Self.cost(relation, change: change)))
+            }
+            return mostLike(track, fitting, avoiding: used, notBy: others, limit: limit)
+        }
+
+        private func mostLike(_ track: Track, _ fitting: [(song: Int, cost: Double)], avoiding used: Set<Int>, notBy others: [Track], limit: Int) -> [Track] {
+            let distance = distance(from: track)
+            let found = fitting.filter { !used.contains(labels($0.song).name) }.map { (song: $0.song, cost: $0.cost + distance($0.song)) }
             var artists = Set(([track] + others).map(artist)), best: [Track] = []
             for (song, _) in found.sorted(by: { ($0.cost, $0.song) < ($1.cost, $1.song) }) where best.count < limit {
                 if artists.insert(labels(song).artist).inserted { best.append(songs[song].track) }

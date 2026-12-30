@@ -26,7 +26,7 @@ struct VibeDetail: View {
                 }
                 Spacer()
                 Toggle("VibeMix", isOn: Binding(get: { isMix }, set: { library.setMix($0, for: vibe.id) })).toggleStyle(.switch)
-                    .help("Picks songs that lead from each example to the next by tempo, key, vibe and genre")
+                    .help("Picks songs that lead into the first example, from each to the next and on from the last, by tempo, key, vibe and genre")
                 ExportVibeMenu(vibe: vibe, library: library).fixedSize()
                     .help(isMix ? "Saves the example songs as a playlist, with the songs that lead from one to the next in between" : "Saves the example songs and the ones like them as a playlist")
             }
@@ -76,7 +76,7 @@ struct VibeDetail: View {
                         Button("Play") { player.play(track, in: songs) }
                     }
                     if !ids.isEmpty {
-                        if !ids.isSubset(of: vibe.examples) { Button("Add as Example") { library.add(ids, to: vibe.id) } }
+                        if !ids.isSubset(of: vibe.examples) { Button("Add as Example") { add(ids) } }
                         if !ids.isDisjoint(with: vibe.examples) { Button("Remove From This Vibe") { library.remove(ids, from: vibe.id) } }
                     }
                 } primaryAction: { ids in
@@ -106,6 +106,13 @@ struct VibeDetail: View {
         }
     }
 
+    /// Songs suggested before the first example go there, and others after the last.
+    private func add(_ ids: Set<Track.ID>) {
+        let leading = isMix ? ids.intersection(mix?.previous.map(\.id) ?? []) : []
+        if !leading.isEmpty { library.add(leading, to: vibe.id, before: mix?.first?.id) }
+        if leading.count < ids.count { library.add(ids.subtracting(leading), to: vibe.id) }
+    }
+
     private func swap(_ id: Track.ID) {
         isPicking = true
         Task {
@@ -122,7 +129,7 @@ struct VibeDetail: View {
 
     private var isMix: Bool { vibe.isMix == true }
 
-    /// The songs that lead from each example to the next.
+    /// The songs that lead into the first example, from each to the next, and on from the last.
     @ViewBuilder private var mixed: some View {
         if let mix {
             if !mix.unplaced.isEmpty {
@@ -133,16 +140,20 @@ struct VibeDetail: View {
                 }
                 .selectionDisabled()
             }
+            if let first = mix.first {
+                caption("Before \(place(first, at: first.opening))", mix.previous.isEmpty ? "Nothing in your library leads into this" : nil)
+                ForEach(mix.previous) { mixedRow($0, beside: first) }
+            }
             ForEach(mix.gaps) { gap in
                 caption("From \(place(gap.from, at: gap.from.ending)) to \(place(gap.to, at: gap.to.opening))",
                         gap.steps.map { $0.isEmpty ? "These already mix" : nil } ?? "Nothing in your library fills this gap")
                 ForEach(Array((gap.steps ?? []).enumerated()), id: \.element.id) { i, step in
-                    mixedRow(step, after: i == 0 ? gap.from : gap.steps![i - 1].track)
+                    mixedRow(step, beside: i == 0 ? gap.from : gap.steps![i - 1].track)
                 }
             }
             if let last = mix.last {
                 caption("After \(place(last, at: last.ending))", mix.next.isEmpty ? "Nothing in your library mixes with this" : nil)
-                ForEach(mix.next) { mixedRow($0, after: last) }
+                ForEach(mix.next) { mixedRow($0, beside: last) }
             }
         } else {
             HStack { ProgressView().controlSize(.small); Text("Mixing…").foregroundStyle(.secondary) }
@@ -177,16 +188,17 @@ struct VibeDetail: View {
         return text.isEmpty ? nil : text.prefix(1).uppercased() + text.dropFirst()
     }
 
-    private func mixedRow(_ step: VibeMix.Step, after before: Track) -> some View {
+    /// `neighbor` is the song it is compared with.
+    private func mixedRow(_ step: VibeMix.Step, beside neighbor: Track) -> some View {
         HStack(spacing: 12) {
             SongRow(track: step.track, preferTags: library.preferTags, playing: player.track?.id == step.id && player.isPlaying,
-                    note: step.match.relation.label, starts: edges(step), vibe: library.vibes.comparison(of: step.id, with: before.id),
+                    note: step.match.relation.label, starts: edges(step), vibe: library.vibes.comparison(of: step.id, with: neighbor.id),
                     genre: step.genre, tempo: step.match.tempoLabel, play: { player.toggle(step.track, in: songs) })
             Button { swap(step.id) } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(isPicking || unswappable.contains(step.id))
                 .help(unswappable.contains(step.id) ? "No other song in your library fits here" : "Swap this song for the next best one that fits here")
                 .accessibilityLabel("Swap for another song: \(step.track.title)")
-            Button { library.add([step.id], to: vibe.id) } label: { Image(systemName: "plus.circle").font(.title3) }
+            Button { add([step.id]) } label: { Image(systemName: "plus.circle").font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Add as an example").accessibilityLabel("Add as an example: \(step.track.title)")
         }
         .tag(step.id)
@@ -194,7 +206,7 @@ struct VibeDetail: View {
 
     /// What next and previous go through: everything listed, in the order it would be mixed.
     private var songs: [Track] {
-        if isMix, let mix { return mix.songs + mix.next.map(\.track) }
+        if isMix, let mix { return mix.previous.map(\.track) + mix.songs + mix.next.map(\.track) }
         return vibe.examples.compactMap(library.track) + matches
     }
 

@@ -397,8 +397,12 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     func others(_ library: [Track], _ skipping: [Track]) -> VibeMix {
         VibeMix(own: [slow, fast], library: library, skipping: skipping, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)
     }
+    // Enough songs that three rounds of suggestions don't use up those around the first one.
+    for bpm in stride(from: 81.0, through: 129, by: 2) {
+        for key in 0..<24 { library.append(song("\(Int(bpm)) \(key)", bpm, MusicalKey(rawValue: key)!.camelot)) }
+    }
     let first = others(library, []), second = others(library, first.picks), third = others(library, first.picks + second.picks)
-    #expect(first.picks.count == 15 && !first.repeatsSkipped && second.gaps[0].steps != nil && third.gaps[0].steps != nil)
+    #expect(first.picks.count == 25 && !first.repeatsSkipped && second.gaps[0].steps != nil && third.gaps[0].steps != nil)
     #expect(Set(first.picks.map(\.id)).isDisjoint(with: second.picks.map(\.id)) && !second.repeatsSkipped)
     #expect(Set((first.picks + second.picks).map(\.id)).isDisjoint(with: third.gaps[0].steps!.map(\.id)))
     // With nothing else to pick, the same ones come back rather than leaving a gap.
@@ -421,12 +425,29 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     }
     let after = swap(first, first.next[3].id, library)!.mix
     #expect(after.next.count == 10 && !first.picks.contains(after.next[3].track) && after.songs == first.songs && Set(after.next.map(\.track.artist)).count == 10)
+
+    // Before the first one come songs that it mixes with after them, compared with it, and none that are suggested elsewhere.
+    #expect(first.first == slow && first.previous.count == 10 && Set(first.picks.map(\.id)).count == 25 && mix([], library).first == nil)
+    #expect(first.previous.allSatisfy { step in
+        let onward = MixMatch.find(for: step.track, in: [slow], preferTags: true, includeHalfAndDouble: false)
+        return onward.count == 1 && abs((1 + onward[0].tempoChange) * (1 + step.match.tempoChange) - 1) < 1e-9
+            && step.match.relation == KeyRelation(from: slow.detectedKey!, to: step.track.detectedKey!)
+    })
+    let before = swap(first, first.previous[2].id, library)!.mix
+    #expect(before.previous.count == 10 && !first.picks.contains(before.previous[2].track) && before.songs == first.songs && Set(before.previous.map(\.track.artist)).count == 10)
+    #expect(before.next.map(\.id) == first.next.map(\.id) && before.gaps[0].steps!.map(\.id) == first.gaps[0].steps!.map(\.id))
+    // How a song ends is what counts, not how it starts, and it's the start of the first song that it leads into.
+    var arriving = song("arriving", 75, "3A"), leaving = song("leaving", 100, "8A"), opener = song("opener", 128, "1A")
+    (arriving.ending, leaving.ending) = (SongEdge(bpm: 100, key: MusicalKey(parsing: "8A")), SongEdge(bpm: 75, key: MusicalKey(parsing: "3A")))
+    opener.opening = SongEdge(bpm: 100, key: MusicalKey(parsing: "8A"))
+    #expect(mix([opener], [arriving, leaving]).previous.map(\.id) == ["arriving"] && mix([unknown, opener], [arriving]).first == opener)
     // Songs already shown come back only when there are no others, and there may be none at all.
     let few = [song("x", 105.4, "8A"), song("y", 105.5, "8A"), song("z", 105.6, "8A")]
-    var end2 = song("b", 111, "8A")
-    // It ends far from the others, so that they aren't suggested after it.
+    var begin = song("a", 100, "8A"), end2 = song("b", 111, "8A")
+    // They start and end far from the others, so that those aren't suggested before or after them.
+    begin.opening = SongEdge(bpm: 120, key: nil)
     end2.ending = SongEdge(bpm: 60, key: nil)
-    let start1 = mix([song("a", 100, "8A"), end2], few), pick = start1.gaps[0].steps![0].track
+    let start1 = mix([begin, end2], few), pick = start1.gaps[0].steps![0].track
     let two = swap(start1, pick.id, few, [])!.mix.gaps[0].steps![0].track
     #expect(two != pick && swap(start1, pick.id, few, [two])!.mix.gaps[0].steps![0].track != two)
     #expect(swap(start1, pick.id, few, few)!.ranOut.count == 2)
