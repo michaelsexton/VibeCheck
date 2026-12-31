@@ -25,6 +25,30 @@ struct AppleTags: TagSource {
         }
         return nil
     }
+
+    func format() async -> AudioFormat? {
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+              let description = try? await track.load(.formatDescriptions).first,
+              let about = description.audioStreamBasicDescription else { return nil }
+        let codec: AudioFormat.Codec = switch about.mFormatID {
+        case kAudioFormatMPEGLayer3: .mp3
+        case kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2, kAudioFormatMPEG4AAC_LD: .aac
+        case kAudioFormatAppleLossless: .alac
+        case kAudioFormatFLAC: .flac
+        case kAudioFormatLinearPCM: .pcm
+        default: .other
+        }
+        let bits: Int? = switch (codec, about.mFormatFlags) {
+        case (.pcm, _): Int(about.mBitsPerChannel)
+        case (.alac, kAppleLosslessFormatFlag_16BitSourceData): 16
+        case (.alac, kAppleLosslessFormatFlag_20BitSourceData): 20
+        case (.alac, kAppleLosslessFormatFlag_24BitSourceData): 24
+        case (.alac, kAppleLosslessFormatFlag_32BitSourceData): 32
+        default: nil
+        }
+        let rate = (try? await track.load(.estimatedDataRate)) ?? 0
+        return AudioFormat(codec: codec, kbps: Int((rate / 1000).rounded()), sampleRate: Int(about.mSampleRate), bitDepth: bits)
+    }
 }
 
 private extension Tags {

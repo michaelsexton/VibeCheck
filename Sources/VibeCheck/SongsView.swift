@@ -53,6 +53,7 @@ struct SongsView: View {
         items += [
             ActionItem("Show Song Info") { showSong(id) },
             ActionItem("Play") { player.play(track, in: list) },
+            ActionItem("Build a Set…", enabled: track.mixing(at: nil, preferTags: library.preferTags) != nil) { library.setStart = id },
             ActionItem("Find Similar Artists") { showArtist(ArtistName.normalize(track.primaryArtist)) },
             .separator(),
         ]

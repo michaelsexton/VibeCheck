@@ -1,7 +1,7 @@
 import MusicCore
 import SwiftUI
 
-/// A song that isn't in the library: what's known about it, and where to hear or buy it.
+/// A song that isn't in the library, or needs replacing: what's known about it, and where to hear or buy it.
 struct ElsewhereSong: View {
     @Environment(LibraryModel.self) private var library
     let song: SimilarSong
@@ -25,7 +25,7 @@ struct ElsewhereSong: View {
             if !about.isEmpty { Text(about.joined(separator: ", ")).foregroundStyle(.secondary) }
             let copy = library.ownCopy(of: song)
             HStack(spacing: 10) {
-                OwnershipTag(isOwned: copy != nil)
+                if copy != nil, library.ownsOnlyDamaged(song) { Tag("Your copy is damaged", .red) } else { OwnershipTag(isOwned: copy != nil) }
                 if let copy { Button("Show Your Copy") { showSong(copy) }.buttonStyle(TintedLink()) }
                 WantedButton(item: .song(song), library: library, imageURL: info?.coverURL)
             }
@@ -175,12 +175,25 @@ private struct ElsewherePage<Header: View>: View {
 struct OwnershipTag: View {
     let isOwned: Bool
 
+    var body: some View { Tag(isOwned ? "In library" : "Not in library", isOwned ? .green : .red) }
+}
+
+struct Tag: View {
+    enum Tone { case green, blue, amber, red }
+    let text: String
+    let tone: Tone
+
+    init(_ text: String, _ tone: Tone) { (self.text, self.tone) = (text, tone) }
+
     var body: some View {
         // Pastels with dark text of the same hue, which stay readable in dark mode too.
-        Text(isOwned ? "In library" : "Not in library")
-            .font(.caption.weight(.medium))
-            .foregroundStyle(isOwned ? Color(red: 0.10, green: 0.36, blue: 0.18) : Color(red: 0.55, green: 0.13, blue: 0.13))
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(isOwned ? Color(red: 0.78, green: 0.93, blue: 0.80) : Color(red: 1.0, green: 0.82, blue: 0.82), in: Capsule())
+        let (ink, paper) = switch tone {
+        case .green: (Color(red: 0.10, green: 0.36, blue: 0.18), Color(red: 0.78, green: 0.93, blue: 0.80))
+        case .blue: (Color(red: 0.10, green: 0.27, blue: 0.50), Color(red: 0.80, green: 0.89, blue: 1.0))
+        case .amber: (Color(red: 0.45, green: 0.27, blue: 0.02), Color(red: 1.0, green: 0.89, blue: 0.68))
+        case .red: (Color(red: 0.55, green: 0.13, blue: 0.13), Color(red: 1.0, green: 0.82, blue: 0.82))
+        }
+        Text(text).font(.caption.weight(.medium)).lineLimit(1).foregroundStyle(ink)
+            .padding(.horizontal, 8).padding(.vertical, 3).background(paper, in: Capsule())
     }
 }

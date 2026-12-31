@@ -96,7 +96,7 @@ private extension NSText {
 }
 
 struct ContentView: View {
-    enum Section: Hashable { case songs, albums, artists, genres, wanted, vibe(CustomVibe.ID) }
+    enum Section: Hashable { case songs, albums, artists, genres, health, wanted, vibe(CustomVibe.ID) }
     /// A page opened on top of the current section.
     enum Page: Hashable { case song(Track.ID), elsewhereSong(SimilarSong), elsewhereArtist(SimilarArtist), album(Album.ID) }
 
@@ -106,6 +106,7 @@ struct ContentView: View {
     @State private var section: Section? = .songs
     @State private var artist: ArtistEntry.ID?
     @State private var genre: GenreEntry.ID?
+    @State private var healthGroup: HealthReport.Group? = .damaged
     @State private var albumFilter = ""
     @State private var pages: [Page] = []
 
@@ -118,6 +119,8 @@ struct ContentView: View {
                     Label("Albums", systemImage: "square.stack").badge(library.albums.count).tag(Section.albums)
                     Label("Artists", systemImage: "music.mic").badge(library.artists.count).tag(Section.artists)
                     Label("Genres", systemImage: "guitars").badge(library.genres.count).tag(Section.genres)
+                    Label("Health", systemImage: "stethoscope").badge(library.health.songs[.damaged]?.count ?? 0).tag(Section.health)
+                        .help("Damaged, low-bitrate and duplicate files, and missing tags. The number is how many are damaged.")
                     Label("Wanted", systemImage: "bookmark").badge(library.wanted.count).tag(Section.wanted)
                 }
                 SwiftUI.Section("My Vibes") {
@@ -160,6 +163,8 @@ struct ContentView: View {
                                     showElsewhere: { pages.append(.elsewhereArtist($0)) })
                     } else if section == .genres {
                         GenresView(selection: $genre, showSong: { pages.append(.song($0)) }, showArtist: showArtist)
+                    } else if section == .health {
+                        HealthView(selection: $healthGroup, showSong: { pages.append(.song($0)) }, showArtist: showArtist, findCopy: { pages.append(.elsewhereSong($0)) })
                     } else if case .vibe(let id) = section, let vibe = library.customVibes.first(where: { $0.id == id }) {
                         VibeDetail(vibe: vibe) { pages.append(.song($0)) }.id(id)
                     } else {
@@ -207,6 +212,11 @@ struct ContentView: View {
                     case .rename(let vibe): library.renameVibe(vibe.id, to: name)
                     }
                 }
+            }
+        }
+        .sheet(isPresented: Binding(get: { library.setStart != nil }, set: { if !$0 { library.setStart = nil } })) {
+            if let start = library.setStart.flatMap(library.track) {
+                SetSheet(start: start) { section = .vibe(library.createVibe(named: $0, from: $1)) }
             }
         }
         .onChange(of: library.customVibes) {

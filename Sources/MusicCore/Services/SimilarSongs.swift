@@ -26,6 +26,11 @@ public struct SimilarSong: Codable, Hashable, Sendable, Identifiable {
     public var id: String { SongName.key(title: title, artist: artist) }
 }
 
+extension SimilarSong {
+    /// A song in the library, to look for elsewhere.
+    public init(of track: Track) { self.init(title: track.title, artist: track.artist, sources: []) }
+}
+
 public struct SongReport: Codable, Sendable {
     public var songs: [SimilarSong] = []
     public var failures: [String: String] = [:]

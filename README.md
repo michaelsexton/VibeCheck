@@ -141,6 +141,17 @@ Export Vibe to Playlist writes an M3U that points to the files where they are no
 Playlist. Export Vibe as a Package writes a zip with a copy of each song and an M3U that finds them wherever the folder is put. In there,
 files are numbered and named in plain letters, so that any system can read them; their tags stay as they are.
 
+## Sets
+
+"Build a Set…", on a song's page or by right-clicking it, drafts 30 minutes to three hours of music that starts with that song. Every song mixes with the next as in
+VibeMix, and the intensity follows a shape: steady, building up, winding down, or building and then easing off. A chart shows each song's
+intensity against the shape. It keeps close to the first song's genre and uses each artist once where it can; the tempo rises and falls by up to
+12% with the intensity. "Try Other Songs" makes another one without those shown. Saving it makes a vibe with the songs in order, to change
+and export like any other. The length is that of the songs in full, without the time they overlap.
+
+An hour takes about a second to draft from 61,000 songs (`SetDraft`). On four quite different starting songs, songs were on average 0.01 to 0.04 of the
+scale away from the intensity asked for. Damaged files are left out of sets and VibeMix.
+
 CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAION's
 `larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.
 
@@ -151,6 +162,21 @@ artist is missing, three or more artists on one album in the same folder count a
 Songs without an album tag appear only under Songs and Artists.
 
 An artist's page shows their albums, oldest first, then compilations and other artists' albums they have songs on.
+
+## Health
+
+Health, in the sidebar, lists files that could be better: damaged, under 192 kbps, duplicates, without an artist, album, genre or year, and those
+that sound clearly unlike their genre tag. It only reports; no file is changed. The song page has the same
+as tags, such as "Low bitrate: 128 kbps MP3", "Lossless: FLAC" or "Damaged", and says how much is missing.
+"Find a New Copy" opens a page with places to buy or hear the song. A damaged song can go on the Wanted list, and is marked as in the library once there is a good copy.
+
+Files are read through once, while the Mac is plugged in but not only when it's idle: 45,000 songs on an internal drive took about two minutes. An MP3
+is followed from frame to frame (`FileInspector`), which gives its true average bitrate and shows where frames are missing. A file counts as
+damaged if more than a second inside it is broken or it ends over three seconds before it says it does. Other formats are decoded
+from start to end instead. In 45,000 songs this found 72, of which only three had failed to be analyzed. MP3s that never say how long they are can be cut short without it
+showing, and so can sound that was damaged before it was encoded.
+
+Duplicates have the same artist and title, leaving out notes such as "Remastered", and are within two seconds of the same length. The best copy comes first.
 
 ## Filters
 

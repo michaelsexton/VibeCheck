@@ -43,6 +43,7 @@ struct SongDetail: View {
             .colored(by: ArtSource([track]))
             .navigationTitle(track.title)
             .navigationSubtitle(track.artist)
+            .task(id: track.inspectionVersion) { await library.inspect(id) }
             .task(id: "\(attempt) \(accounts.credentials.lastFM.apiKey)") { await load(track) }
             .task(id: "\(library.revision) \(halfAndDouble) \(library.preferTags) \(songs != nil) \(artists != nil)") { await recompute() }
         } else {
@@ -97,7 +98,7 @@ struct SongDetail: View {
                     Text("Sounds like \(track.suggestedGenres.joined(separator: ", "))").foregroundStyle(.secondary).textSelection(.enabled)
                         .help("A guess from the sound, because the song \(track.genre.map { track.hasVagueGenre ? "is only tagged “\($0)”" : "doesn’t sound like its tag, “\($0)”" } ?? "has no genre tag"). The file isn’t changed.")
                 }
-                OwnershipTag(isOwned: true).padding(.top, 4)
+                HealthTags(track: track, findCopy: showElsewhere).padding(.top, 4)
             }
             Spacer()
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
@@ -114,6 +115,9 @@ struct SongDetail: View {
                 heading("Vibe")
                 Spacer()
                 VibeCheckButton(subject: .song, songs: [track.id])
+                Button("Build a Set…", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { library.setStart = track.id }
+                    .disabled(track.mixing(at: nil, preferTags: library.preferTags) == nil)
+                    .help("Drafts a whole set that starts with this song")
                 AddToVibeMenu(songs: [track.id], library: library).fixedSize()
             }
             SongMap(track: track, preferTags: library.preferTags, vibe: vibeSentence(track), instruments: instrumentsSentence(track))

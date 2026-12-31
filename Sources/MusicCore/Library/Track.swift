@@ -42,6 +42,12 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     /// The listener version that last guessed this file's genre, 0 if the file has changed since, or nil if none has.
     public var genreVersion: Int?
 
+    /// How the sound is stored, and what is wrong with it. Nil until the file has been inspected, or if nothing is.
+    public var format: AudioFormat?
+    public var damage: Damage?
+    /// The inspector version that last read this file, or nil if none has since it last changed.
+    public var inspectionVersion: Int?
+
     /// Plays in this app. Nil means never.
     public var playCount: Int?
     public var lastPlayed: Date?

@@ -536,6 +536,44 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(swap(start1, pick.id, [pick]) == nil && swap(start1, "a", few) == nil)
 }
 
+@Test func setDrafts() {
+    var library: [Track] = [], vectors = VibeVectors()
+    for bpm in stride(from: 90.0, through: 130, by: 2) {
+        for key in 0..<24 {
+            var song = track("\(Int(bpm)) \(key)", bpm: bpm, key: MusicalKey(rawValue: key)!.camelot)
+            (song.title, song.artist, song.duration) = (song.path, song.path, 240)
+            // Spread over the scale, whatever the tempo or key.
+            let angle = Float((library.count * 37) % 504) / 504 * .pi
+            vectors.append(song.id, [cos(angle), sin(angle)])
+            library.append(song)
+        }
+    }
+    let vibes = VibeIndex(vectors, scales: ["intense": [[-1, 0]]])
+    func intensity(_ song: Track) -> Double { vibes.place(of: song.id, on: .intense)! }
+    let start = library.filter { $0.detectedBPM == 110 }.min { abs(intensity($0) - 0.4) < abs(intensity($1) - 0.4) }!
+    func draft(_ shape: SetDraft.Shape, minutes: Double = 60, _ songs: [Track]? = nil, skipping: Set<Track.ID> = []) -> SetDraft? {
+        SetDraft(from: start, seconds: minutes * 60, shape: shape, library: songs ?? library, skipping: skipping, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true)
+    }
+    for shape in SetDraft.Shape.allCases {
+        let set = draft(shape)!, songs = set.songs
+        #expect(set.isComplete && abs(set.duration - 3600) <= 240 && songs[0] == start && Set(songs.map(\.id)).count == songs.count)
+        #expect(zip(songs, songs.dropFirst()).allSatisfy { MixMatch.find(for: $0, in: [$1], preferTags: true, includeHalfAndDouble: false).count == 1 })
+        let off = songs.enumerated().map { abs(intensity($1) - shape.intensity(at: Double($0) * 240 / 3600, from: intensity(start))) }
+        // There are only a few songs to choose from at each step, so one may be further off.
+        #expect(off.reduce(0, +) / Double(off.count) < 0.15)
+    }
+    let first = draft(.build)!
+    #expect(intensity(first.songs.last!) > 0.75 && intensity(draft(.windDown)!.songs.last!) < 0.25)
+    // Others are used if asked for, or the same again if there are too few.
+    let shown = Set(first.steps.map(\.id)), other = draft(.build, skipping: shown)!
+    #expect(other.isComplete && shown.isDisjoint(with: other.steps.map(\.id)))
+    #expect(draft(.build, first.songs, skipping: shown)?.steps.isEmpty == false)
+    // Damaged songs are left out, and a library that runs out gives what it can.
+    let broken = library.map { song in var song = song; song.damage = Damage(kind: .broken); return song }
+    #expect(draft(.steady, broken)?.steps.isEmpty == true && draft(.steady, broken)?.isComplete == false)
+    #expect(SetDraft(from: track("x", bpm: nil, key: nil), seconds: 60, shape: .steady, library: library, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true) == nil)
+}
+
 @Test func songFilter() {
     func song(_ bpm: Double?, _ key: String?, _ instruments: [Instrument]?) -> Track {
         var song = track("song", bpm: bpm, key: key)
@@ -911,6 +949,75 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(albums["air"]?.map(\.title) == ["Moon Safari", "Talkie Walkie", "A Mix", "Tagged"])
     #expect(albums[ArtistName.normalize("A DJ")]?.map(\.title) == ["A Mix"])
     #expect(albums["queen"]?.map(\.title) == ["Jazz"] && albums["abba"] == nil)
+}
+
+/// Silent MPEG-1 Layer III frames at 44.1 kHz: 128 kbps is 417 bytes and about 26 ms each.
+private func mp3(_ frames: Int, _ rate: UInt8 = 0x90, declaring declared: UInt32? = nil) -> [UInt8] {
+    let length = rate == 0x90 ? 417 : 1044
+    let frame = [0xff, 0xfb, rate, 0x04] + [UInt8](repeating: 0, count: length - 4)
+    var first: [UInt8] = []
+    if let declared {
+        first = frame
+        first.replaceSubrange(36..<48, with: Array("Xing".utf8) + [0, 0, 0, 1] + (0..<4).map { UInt8(truncatingIfNeeded: declared >> (24 - 8 * $0)) })
+    }
+    return first + [[UInt8]](repeating: frame, count: frames).joined()
+}
+
+@Test func fileInspection() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp3")
+    defer { try? FileManager.default.removeItem(at: url) }
+    func inspect(_ bytes: [UInt8]) async throws -> FileInspector.Report {
+        try Data(bytes).write(to: url)
+        return try await FileInspector.inspect(url)
+    }
+    // Tags on either side aren't sound, even with something like a frame in them.
+    let tag: [UInt8] = Array("ID3".utf8) + [3, 0, 0, 0, 0, 1, 0, 0xff, 0xfb, 0x90, 0x04] + [UInt8](repeating: 1, count: 124)
+    let fine = try await inspect(tag + mp3(400, declaring: 400) + Array("TAG".utf8) + [UInt8](repeating: 32, count: 125))
+    #expect(fine == .init(format: AudioFormat(codec: .mp3, kbps: 128, sampleRate: 44100), damage: nil))
+    #expect(fine.format?.quality == .low && fine.format?.label == "128 kbps MP3")
+    let mixed = try await inspect(mp3(200) + mp3(200, 0xe0)).format
+    #expect(mixed?.isVariable == true && mixed?.kbps == 224 && mixed?.quality == .high)
+
+    let short = try await inspect(mp3(400, declaring: 800)).damage
+    #expect(short?.kind == .cutShort && abs((short?.seconds ?? 0) - 10.4) < 0.1)
+    #expect(try await inspect(mp3(400, declaring: 500)).damage == nil)
+    let junk = [UInt8](repeating: 0x55, count: 48_000)
+    let broken = try await inspect(mp3(200) + junk + mp3(200)).damage
+    #expect(broken?.kind == .broken && abs((broken?.seconds ?? 0) - 3) < 0.1)
+    // Everything that should be there is, so the junk does no harm. Nor does some padding, but a lot is sound that was lost.
+    #expect(try await inspect(mp3(200, declaring: 400) + junk + mp3(200)).damage == nil)
+    #expect(try await inspect(mp3(400) + [UInt8](repeating: 0, count: 60_000)).damage == nil)
+    #expect(try await inspect(mp3(400) + [UInt8](repeating: 0, count: 600_000)).damage?.kind == .cutShort)
+    #expect(try await inspect(Array("not music".utf8)).damage == Damage(kind: .unplayable))
+    try FileManager.default.removeItem(at: url)
+    await #expect(throws: (any Error).self) { try await FileInspector.inspect(url) }
+}
+
+@Test func healthReport() async {
+    func song(_ path: String, _ title: String, _ format: AudioFormat? = nil, _ damage: Damage? = nil, seconds: Double = 200, genre: String? = "House", album: String? = "A") -> Track {
+        var song = Track(path: path, fileSize: 0, modified: .distantPast, title: title, artist: "X", album: album, genre: genre, year: 2000, duration: seconds)
+        (song.format, song.damage, song.inspectionVersion) = (format, damage, format == nil ? nil : FileInspector.version)
+        return song
+    }
+    let low = AudioFormat(codec: .mp3, kbps: 191, sampleRate: 44100), high = AudioFormat(codec: .mp3, kbps: 192, sampleRate: 44100)
+    let flac = AudioFormat(codec: .flac, kbps: 900, sampleRate: 44100, bitDepth: 16)
+    var undecoded = song("/g", "Odd", low)
+    undecoded.analysisError = "Could not decode: Cannot Decode"
+    var silent = song("/h", "Quiet", high)
+    silent.analysisError = AnalysisError.silent.errorDescription
+    let songs = [
+        // The damaged FLAC is a worse copy than either MP3; the longer one is another version.
+        song("/a", "One", low), song("/b", "One", high, seconds: 201), song("/c", "One", flac, Damage(kind: .cutShort, seconds: 3), seconds: 199), song("/d", "One", flac, seconds: 300),
+        song("/e", "Two", high, Damage(kind: .broken, seconds: 60), genre: nil, album: ""), song("/f", "Two again"), undecoded, silent,
+        song("/i", "[silence]", high), song("/j", "[silence]", high),
+    ]
+    let tracks = Dictionary(uniqueKeysWithValues: songs.map { ($0.path, $0) })
+    let report = HealthReport(tracks, bySong: await LibraryGroups(tracks).bySong)
+    #expect(report.songs[.damaged] == ["/e", "/c", "/g"] && report.inspected == 9)
+    #expect(report.songs[.duplicates] == ["/b", "/a", "/c"] && report.copies["/a"] == ["/b", "/c"] && report.copies["/d"] == nil)
+    #expect(report.songs[.low] == ["/a", "/g"] && report.songs[.lossless] == ["/c", "/d"])
+    #expect(report.songs[.missingTags] == ["/e"] && tracks["/e"]?.missingTags == ["album", "genre"])
+    #expect(Damage(kind: .cutShort, seconds: 3).explanation == "The file ends 3 seconds before it should.")
 }
 
 @Test func artColors() throws {

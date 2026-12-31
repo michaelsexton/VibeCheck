@@ -155,21 +155,22 @@ public struct VibeMix: Sendable {
     }
 
     /// What a song has to be mixed by.
-    fileprivate struct Ends {
+    struct Ends {
         let start: (bpm: Double, key: MusicalKey), end: (bpm: Double, key: MusicalKey)
     }
 
-    private final class Finder {
+    /// Also used by `SetDraft`.
+    final class Finder {
         var genres: GenreFinder
         private let vibes: VibeIndex
         private let preferTags: Bool
         private let factors: [Double]
         /// Songs that could fill a gap.
-        private var songs: [(track: Track, ends: Ends)] = []
+        private(set) var songs: [(track: Track, ends: Ends)] = []
         /// Their places in `songs` by the key they start in, slowest first.
         private var byKey: [[Int]] = Array(repeating: [], count: 24)
         /// Names, artists and genres as numbers, which are quick to compare. Worked out once, for the songs that need it.
-        private struct Labels { let name: Int, artist: Int, genres: Int }
+        struct Labels { let name: Int, artist: Int, genres: Int }
         private var labels: [Labels?]
         private var numbers: [String: Int] = [:]
         private var genreNumbers: [[String]: Int] = [:]
@@ -179,7 +180,8 @@ public struct VibeMix: Sendable {
             (self.vibes, self.genres, self.preferTags) = (vibes, genres, preferTags)
             factors = halfAndDouble ? [1, 2, 0.5] : [1]
             labels = []
-            for track in library where usefulLengths.contains(track.duration) {
+            // Nor is a damaged file any use.
+            for track in library where usefulLengths.contains(track.duration) && track.problem == nil {
                 if let ends = ends(of: track) { songs.append((track, ends)) }
             }
             songs.sort { ($0.ends.start.bpm, $0.track.path) < ($1.ends.start.bpm, $1.track.path) }
@@ -195,9 +197,9 @@ public struct VibeMix: Sendable {
 
         /// The same for every copy of a song.
         func name(_ track: Track) -> Int { number(SongName.key(title: track.title, artist: track.artist)) }
-        private func artist(_ track: Track) -> Int { number("artist\n" + ArtistName.normalize(track.primaryArtist)) }
+        func artist(_ track: Track) -> Int { number("artist\n" + ArtistName.normalize(track.primaryArtist)) }
 
-        private func labels(_ song: Int) -> Labels {
+        func labels(_ song: Int) -> Labels {
             if let known = labels[song] { return known }
             let track = songs[song].track, names = genres.genres(of: track).names
             let list = genreNumbers[names] ?? genreLists.count
@@ -211,7 +213,7 @@ public struct VibeMix: Sendable {
         }
 
         /// How far songs are from one, by vibe and genre.
-        private func distance(from track: Track) -> (Int) -> Double {
+        func distance(from track: Track) -> (Int) -> Double {
             let likeness = vibes.likeness(to: track.id), own = genres.genres(of: track).names
             var costs: [Int: Double] = [:]
             return { [self] song in
@@ -399,12 +401,12 @@ public struct VibeMix: Sendable {
             }
         }
 
-        private static func cost(_ relation: KeyRelation, change: Double) -> Double {
+        static func cost(_ relation: KeyRelation, change: Double) -> Double {
             abs(change) + (relation == .same ? 0 : relation == .relative ? 0.02 : 0.03)
         }
 
         /// Songs that can be mixed in after one that ends like this.
-        private func choices(after end: (bpm: Double, key: MusicalKey)) -> [(KeyRelation, ArraySlice<Int>)] {
+        func choices(after end: (bpm: Double, key: MusicalKey)) -> [(KeyRelation, ArraySlice<Int>)] {
             let slowest = end.bpm * (1 - MixMatch.tempoRange) - 1e-9, fastest = end.bpm * (1 + MixMatch.tempoRange) + 1e-9
             return byKey.indices.compactMap { number in
                 guard let key = MusicalKey(rawValue: number), let relation = KeyRelation(from: end.key, to: key) else { return nil }

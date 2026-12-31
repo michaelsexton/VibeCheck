@@ -1,6 +1,8 @@
 import Foundation
 
 public enum TagReader {
+    static let unknownArtist = "Unknown Artist"
+
     /// Reads tags, falling back to an `Artist - Title` filename.
     public static func read(_ file: FolderScanner.File) async -> Track {
         let url = URL(fileURLWithPath: file.path)
@@ -11,7 +13,7 @@ public enum TagReader {
         let stem = url.deletingPathExtension().lastPathComponent
         let parts = stem.components(separatedBy: " - ")
         let title = tags.title ?? (parts.count > 1 ? parts.dropFirst().joined(separator: " - ") : stem)
-        let artist = tags.artist ?? tags.albumArtist ?? (parts.count > 1 ? parts[0] : "Unknown Artist")
+        let artist = tags.artist ?? tags.albumArtist ?? (parts.count > 1 ? parts[0] : unknownArtist)
         return Track(path: file.path, fileSize: file.size, modified: file.modified,
                      title: title, artist: artist, albumArtist: tags.albumArtist, album: tags.album,
                      genre: tags.genre, year: tags.year, trackNumber: tags.trackNumber,
@@ -57,25 +59,36 @@ struct Tags {
 
 /// Minimal FLAC tag parser; Apple's AVFoundation exposes few of a FLAC file's comments.
 enum FLACComments {
-    static func read(_ url: URL) throws -> [String: String] {
+    static func read(_ url: URL) throws -> [String: String] { try block(4, of: url).map(parse) ?? [:] }
+
+    /// Nil if the file isn't a FLAC.
+    static func streamInfo(_ url: URL) throws -> (sampleRate: Int, bitDepth: Int, samples: Int)? {
+        guard let b = try block(0, of: url), b.count >= 18 else { return nil }
+        let rate = Int(b[10]) << 12 | Int(b[11]) << 4 | Int(b[12]) >> 4
+        let samples = b[14..<18].reduce(Int(b[13] & 0x0f)) { $0 << 8 | Int($1) }
+        return rate > 0 ? (rate, (Int(b[12] & 1) << 4 | Int(b[13]) >> 4) + 1, samples) : nil
+    }
+
+    /// The first metadata block of a type.
+    private static func block(_ type: UInt8, of url: URL) throws -> [UInt8]? {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        guard var magic = try file.read(upToCount: 4) else { return [:] }
+        guard var magic = try file.read(upToCount: 4) else { return nil }
         if magic.prefix(3) == Data("ID3".utf8) {
             // Some taggers prepend an ID3 block; its length is stored 7 bits per byte.
-            guard let rest = try file.read(upToCount: 6), rest.count == 6 else { return [:] }
+            guard let rest = try file.read(upToCount: 6), rest.count == 6 else { return nil }
             let length = [UInt8](rest)[2...].reduce(0) { $0 << 7 | Int($1 & 0x7f) }
             try file.seek(toOffset: UInt64(10 + length))
             magic = try file.read(upToCount: 4) ?? Data()
         }
-        guard magic == Data("fLaC".utf8) else { return [:] }
+        guard magic == Data("fLaC".utf8) else { return nil }
         while let header = try file.read(upToCount: 4).map([UInt8].init), header.count == 4 {
             let length = Int(header[1]) << 16 | Int(header[2]) << 8 | Int(header[3])
-            if header[0] & 0x7f == 4 { return parse([UInt8](try file.read(upToCount: length) ?? Data())) }
+            if header[0] & 0x7f == type { return [UInt8](try file.read(upToCount: length) ?? Data()) }
             if header[0] & 0x80 != 0 { break }
             try file.seek(toOffset: file.offset() + UInt64(length))
         }
-        return [:]
+        return nil
     }
 
     static func parse(_ bytes: [UInt8]) -> [String: String] {

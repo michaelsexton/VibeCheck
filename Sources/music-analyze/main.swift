@@ -28,8 +28,16 @@ if arguments.count == 2, arguments[0] == "--benchmark" {
             print(String(decoding: try JSONSerialization.data(withJSONObject: line), as: UTF8.self))
         } catch { FileHandle.standardError.write(Data("\(path): \(error.localizedDescription)\n".utf8)) }
     }
+} else if arguments.count >= 2, arguments[0] == "--inspect" {
+    for path in arguments.dropFirst() {
+        do {
+            let report = try await FileInspector.inspect(URL(fileURLWithPath: path))
+            let format = report.format.map { "\($0.label)\t\($0.kbps) kbps\t\($0.sampleRate) Hz" } ?? "unknown"
+            print("\(format)\t\(report.damage.map { "\($0.kind.rawValue) \($0.seconds.map { String(format: "%.1f s", $0) } ?? "")" } ?? "ok")\t\(path)")
+        } catch { print("unreadable\t\(error.localizedDescription)\t\(path)") }
+    }
 } else if arguments.isEmpty {
-    print("usage: music-analyze <audio files…>\n       music-analyze --benchmark <manifest.json>\n       music-analyze --similar <artist>\n       music-analyze --similar-songs <artist> <title>\n       music-analyze --vibe <Models folder> <audio files…>")
+    print("usage: music-analyze <audio files…>\n       music-analyze --benchmark <manifest.json>\n       music-analyze --similar <artist>\n       music-analyze --similar-songs <artist> <title>\n       music-analyze --vibe <Models folder> <audio files…>\n       music-analyze --inspect <audio files…>")
 } else {
     for path in arguments {
         let name = URL(fileURLWithPath: path).lastPathComponent

@@ -15,6 +15,8 @@ final class LibraryModel {
     var albums: [Album] { groups.albums }
     var genres: [GenreEntry] { groups.genres }
     private var groups = LibraryGroups()
+    /// What could be better about the files.
+    private(set) var health = HealthReport()
     /// The songs shown in the table, after search and sort.
     private(set) var visibleTracks: [Track] = [] { didSet { listVersion += 1 } }
     private(set) var listVersion = 0
@@ -188,6 +190,100 @@ final class LibraryModel {
             groupRefresher.occasionally()
         }
         libraryChanged()
+        inspectFiles()
+    }
+
+    // MARK: Inspection
+
+    @ObservationIgnored private var inspection: Task<Void, Never>?
+
+    /// Reads through files that haven't been yet, for their format and any damage. Doesn't wait for the Mac to be idle, as it takes
+    /// little more than reading them: about two minutes for 45,000 songs on an internal drive.
+    private func inspectFiles() {
+        guard let store else { return }
+        let previous = inspection
+        previous?.cancel()
+        inspection = Task {
+            await previous?.value
+            let pending = tracks.values.filter(\.needsInspection).sorted { $0.path < $1.path }
+            // Other drives last, and fewer at once, so as not to get in the way of playing from them.
+            let (far, near) = (pending.filter { $0.path.hasPrefix("/Volumes/") }, pending.filter { !$0.path.hasPrefix("/Volumes/") })
+            do {
+                try await inspect(near, atOnce: 4, store)
+                try await inspect(far, atOnce: 2, store)
+            } catch is CancellationError {
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func inspect(_ songs: [Track], atOnce: Int, _ store: LibraryStore) async throws {
+        guard !songs.isEmpty else { return }
+        var pending = songs[...]
+        var found: [(Track, FileInspector.Report)] = []
+        var lastSave = ContinuousClock.now
+        defer { libraryChanged() }
+        try await withThrowingTaskGroup(of: (Track, FileInspector.Report?).self) { group in
+            func startNext() {
+                guard let song = pending.popFirst() else { return }
+                // One that can't be read now is left for the next time the folders are.
+                group.addTask(priority: .utility) { (song, try? await FileInspector.inspect(song.url)) }
+            }
+            for _ in 0..<atOnce { startNext() }
+            while let (song, report) = try await group.next() {
+                // Being stopped isn't a verdict on the file.
+                try Task.checkCancellation()
+                if let report { found.append((song, report)) }
+                if ContinuousClock.now - lastSave > .seconds(2) {
+                    try await keep(found, store)
+                    found = []
+                    lastSave = .now
+                    listRefresher.occasionally()
+                    groupRefresher.occasionally()
+                }
+                while !Idle.hasPower { try await Task.sleep(for: .seconds(15)) }
+                startNext()
+            }
+        }
+        try await keep(found, store)
+    }
+
+    private func keep(_ found: [(Track, FileInspector.Report)], _ store: LibraryStore) async throws {
+        var changed: [Track] = []
+        for (song, report) in found {
+            // The file may have been replaced meanwhile.
+            guard var track = tracks[song.id], track.modified == song.modified, track.fileSize == song.fileSize else { continue }
+            track.apply(report)
+            tracks[song.id] = track
+            changed.append(track)
+        }
+        if !changed.isEmpty { try await store.save(changed) }
+    }
+
+    /// Inspects a song whose page is open right away.
+    func inspect(_ id: Track.ID) async {
+        guard let store, let song = tracks[id], song.needsInspection, let report = try? await Task.detached(operation: { try await FileInspector.inspect(song.url) }).value else { return }
+        do { try await keep([(song, report)], store) } catch { errorMessage = error.localizedDescription }
+        libraryChanged()
+    }
+
+    func healthSongs(in group: HealthReport.Group, by order: [TrackComparator]) async -> [Track] {
+        await sorted(health.songs[group] ?? [], by: order)
+    }
+
+    /// What there is to say about a song in one of the lists on the Health page.
+    func healthNote(_ track: Track, in group: HealthReport.Group) -> String {
+        let copies = (health.copies[track.id] ?? []).compactMap { tracks[$0] }
+        switch group {
+        case .damaged:
+            return (track.problem?.explanation ?? "") + (copies.contains { $0.problem == nil } ? " You have another copy." : "")
+        case .duplicates:
+            return "Also " + copies.map { [$0.format?.label, $0.album.map { "on “\($0)”" }].compactMap { $0 }.joined(separator: " ") }.joined(separator: "; ")
+        case .missingTags: return "No " + track.missingTags.formatted(.list(type: .or))
+        case .misfitGenre: return "Sounds like \(track.suggestedGenres.joined(separator: ", "))"
+        case .low, .high: return track.format?.label ?? ""
+        case .lossless:
+            return track.format.map { [$0.bitDepth.map { "\($0)-bit" }, "\((Double($0.sampleRate) / 1000).formatted()) kHz"].compactMap { $0 }.joined(separator: ", ") } ?? ""
+        }
     }
 
     // MARK: Idle work
@@ -454,7 +550,10 @@ final class LibraryModel {
 
     private func updateGroups() async {
         let tracks = tracks
-        groups = await Task.detached(priority: .userInitiated) { await LibraryGroups(tracks) }.value
+        (groups, health) = await Task.detached(priority: .userInitiated) {
+            let groups = await LibraryGroups(tracks)
+            return (groups, HealthReport(tracks, bySong: groups.bySong))
+        }.value
         revision += 1
         if !filter.genres.isEmpty { listRefresher.now() }
     }
@@ -523,7 +622,10 @@ final class LibraryModel {
             .sorted { ($0.album ?? "", $0.trackNumber ?? 0, $0.title) < ($1.album ?? "", $1.trackNumber ?? 0, $1.title) }
     }
 
-    func songs(in genre: GenreEntry, by order: [TrackComparator]) async -> [Track] {
+    func songs(in genre: GenreEntry, by order: [TrackComparator]) async -> [Track] { await sorted(genre.songs, by: order) }
+
+    /// In the order given if there's nothing to sort by.
+    private func sorted(_ songs: [Track.ID], by order: [TrackComparator]) async -> [Track] {
         let tracks = tracks, preferTags = preferTags
         return await Task.detached(priority: .userInitiated) {
             let order = order.map { comparator in
@@ -531,7 +633,8 @@ final class LibraryModel {
                 comparator.preferTags = preferTags
                 return comparator
             }
-            return genre.songs.compactMap { tracks[$0] }.sorted { a, b in
+            let songs = songs.compactMap { tracks[$0] }
+            return order.isEmpty ? songs : songs.sorted { a, b in
                 for comparator in order {
                     let result = comparator.compare(a, b)
                     if result != .orderedSame { return result == .orderedAscending }
@@ -634,6 +737,18 @@ final class LibraryModel {
         return swapped.mix
     }
 
+    /// The song to build a set from, while the user is asked how.
+    var setStart: Track.ID?
+
+    func draftSet(from start: Track, seconds: Double, shape: SetDraft.Shape, skipping: Set<Track.ID>) async -> SetDraft? {
+        let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
+        let work = Task.detached(priority: .userInitiated) {
+            SetDraft(from: start, seconds: seconds, shape: shape, library: tracks.values, skipping: skipping, vibes: vibes,
+                     songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } }, preferTags: preferTags)
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
     func setMix(_ isMix: Bool, for id: CustomVibe.ID) { changeVibe(id) { $0.isMix = isMix } }
 
     enum VibeExport { case playlist, package }
@@ -676,7 +791,7 @@ final class LibraryModel {
 
     func owns(_ item: Wanted.Item) -> Bool {
         switch item {
-        case .song(let song): ownCopy(of: song) != nil
+        case .song(let song): ownCopy(of: song) != nil && !ownsOnlyDamaged(song)
         case .artist(let artist): contains(artistID: artist.id)
         }
     }
@@ -807,7 +922,13 @@ final class LibraryModel {
     }
 
     /// The library's copy of a song, if there is one.
-    func ownCopy(of song: SimilarSong) -> Track.ID? { groups.bySong[song.id]?.first }
+    func ownCopy(of song: SimilarSong) -> Track.ID? {
+        let copies = groups.bySong[song.id]
+        return copies?.first { tracks[$0]?.problem == nil } ?? copies?.first
+    }
+
+    /// Whether every copy in the library is damaged, so that the song is worth getting again.
+    func ownsOnlyDamaged(_ song: SimilarSong) -> Bool { ownCopy(of: song).flatMap { tracks[$0]?.problem } != nil }
 
     func info(for song: SimilarSong, refresh: Bool, early: @escaping @MainActor (SongInfo) -> Void) async throws -> SongInfo {
         try await saved("info-2:\(song.id)", refresh: refresh, isComplete: \.failures.isEmpty) {
@@ -845,7 +966,7 @@ final class LibraryModel {
 
 /// Sorts a table column; songs without a value always go last.
 struct TrackComparator: SortComparator, Hashable, Sendable {
-    enum Field: String, Sendable { case title, artist, album, genre, bpm, key, duration }
+    enum Field: String, Sendable { case title, artist, album, genre, bpm, key, duration, quality }
     var field: Field
     var order: SortOrder = .forward
     var preferTags = true
@@ -865,8 +986,12 @@ struct TrackComparator: SortComparator, Hashable, Sendable {
         case .key: number(a.key(preferTags: preferTags).map { Double($0.value.camelotOrder) },
                           b.key(preferTags: preferTags).map { Double($0.value.camelotOrder) })
         case .duration: number(a.duration, b.duration)
+        case .quality: number(a.format.map(Self.rank), b.format.map(Self.rank))
         }
     }
+
+    /// Lossless files come after any others.
+    private static func rank(_ format: AudioFormat) -> Double { Double(format.kbps) + (format.isLossless ? 1_000_000 : 0) }
 
     private func text(_ a: String?, _ b: String?) -> ComparisonResult {
         ordered(a, b) { $0.localizedStandardCompare($1) }

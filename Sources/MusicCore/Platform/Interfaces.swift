@@ -51,6 +51,8 @@ protocol AudioDecoding {
     /// Decodes `count` mono excerpts spread through the file, or the whole file if it's shorter than one.
     /// `margin` is how much of it to leave out at either end, from 0 to 0.5. Mono is the average of the channels.
     static func decodeExcerpts(url: URL, sampleRate: Double, count: Int, seconds: Double, margin: Double) async throws -> [[Float]]
+    /// How long the file says it is, and how much of it can be decoded from the start, in seconds.
+    static func playableSeconds(in url: URL) throws -> (declared: Double, playable: Double)
     /// Whether an error from the system's decoder means that the file is probably damaged.
     static func meansDamage(_ error: any Error) -> Bool
 }
@@ -73,6 +75,8 @@ protocol TagSource {
     func duration() async -> Double
     func tags() async -> Tags
     func artwork() async -> Data?
+    /// Nil if it can't be told. Not needed for MP3 and FLAC, which `FileInspector` reads itself.
+    func format() async -> AudioFormat?
 }
 
 /// A trained model that takes a stretch of audio and gives back a list of numbers.

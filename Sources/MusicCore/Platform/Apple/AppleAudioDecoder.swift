@@ -2,6 +2,20 @@
 import AVFoundation
 
 enum AppleAudioDecoder: AudioDecoding {
+    static func playableSeconds(in url: URL) throws -> (declared: Double, playable: Double) {
+        let file = try AVAudioFile(forReading: url)
+        let rate = file.processingFormat.sampleRate
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1 << 16) else { return (0, 0) }
+        var frames: AVAudioFramePosition = 0
+        while frames < file.length {
+            try Task.checkCancellation()
+            do { try file.read(into: buffer) } catch { break }
+            if buffer.frameLength == 0 { break }
+            frames += AVAudioFramePosition(buffer.frameLength)
+        }
+        return (Double(file.length) / rate, Double(frames) / rate)
+    }
+
     static func decodeMono(url: URL, sampleRate: Double, maxSeconds: Double) async throws -> [Float] {
         let (asset, track, duration) = try await open(url)
         let range = duration > maxSeconds ? ((duration - maxSeconds) / 2, maxSeconds) : nil

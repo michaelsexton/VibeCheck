@@ -13,6 +13,8 @@ struct SongTable: NSViewRepresentable {
     @Binding var selection: Set<Track.ID>
     /// Whether the keyboard starts out in the table rather than in a text field near it.
     var takesFocus = false
+    /// What to say about each song, in a column of its own.
+    var note: ((Track) -> String)?
     let open: (Track.ID) -> Void
     /// The menu for these songs.
     let menu: (Set<Track.ID>) -> [NSMenuItem]
@@ -22,12 +24,12 @@ struct SongTable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let coordinator = context.coordinator
         let table = SongTableView()
-        for column in Column.allCases {
+        for column in Column.allCases where column != .note || note != nil {
             let item = NSTableColumn(identifier: .init(column.rawValue))
             item.title = column.title
             item.minWidth = column.widths.minimum
             item.width = column.widths.ideal
-            item.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: true)
+            if column != .note { item.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: true) }
             table.addTableColumn(item)
         }
         coordinator.table = table
@@ -36,7 +38,7 @@ struct SongTable: NSViewRepresentable {
         table.usesAutomaticRowHeights = false
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        table.autosaveName = "Songs"
+        table.autosaveName = note == nil ? "Songs" : "Health"
         table.autosaveTableColumns = true
         // Last, because restoring the saved columns also restores an old sort order.
         table.sortDescriptors = sortOrder.map { NSSortDescriptor(key: $0.field.rawValue, ascending: $0.order == .forward) }
@@ -71,12 +73,13 @@ struct SongTable: NSViewRepresentable {
     }
 
     enum Column: String, CaseIterable {
-        case title, artist, album, bpm, key, genre, duration
+        case title, artist, note, album, bpm, key, genre, quality, duration
 
         var title: String {
             switch self {
             case .bpm: "BPM"
             case .duration: "Time"
+            case .note: "Details"
             default: rawValue.capitalized
             }
         }
@@ -90,6 +93,8 @@ struct SongTable: NSViewRepresentable {
             case .key: (90, 120)
             case .genre: (60, 90)
             case .duration: (44, 52)
+            case .quality: (60, 90)
+            case .note: (150, 300)
             }
         }
     }
@@ -110,7 +115,11 @@ struct SongTable: NSViewRepresentable {
         func tableView(_ table: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
             guard let column, let kind = Column(rawValue: column.identifier.rawValue), parent.songs.indices.contains(row) else { return nil }
             let cell = table.makeView(withIdentifier: column.identifier, owner: nil) as? SongCell ?? SongCell(column.identifier)
-            cell.show(parent.songs[row], kind, preferTags: parent.preferTags)
+            if kind == .note {
+                cell.show(note: parent.note?(parent.songs[row]) ?? "")
+            } else {
+                cell.show(parent.songs[row], kind, preferTags: parent.preferTags)
+            }
             return cell
         }
 
@@ -225,6 +234,12 @@ private final class SongCell: NSTableCellView {
             label.font = Self.digits
             label.textColor = .secondaryLabelColor
             text(time(song.duration))
+        case .quality:
+            guard let format = song.format else { return text("") }
+            label.font = Self.digits
+            label.textColor = song.problem != nil ? .systemRed : format.quality == .low ? .systemOrange : .secondaryLabelColor
+            text(format.isLossless ? format.label : "\(format.kbps) kbps", help: [format.label, song.problem?.explanation].compactMap { $0 }.joined(separator: ". "))
+        case .note: break
         case .bpm:
             guard let bpm = song.bpmLabel(preferTags: preferTags) else { return pending(song) }
             label.font = Self.digits
@@ -244,6 +259,12 @@ private final class SongCell: NSTableCellView {
             label.toolTip = key.help
             alphaValue = key.isUnsure ? 0.6 : 1
         }
+    }
+
+    func show(note: String) {
+        label.font = Self.font
+        label.textColor = .labelColor
+        text(note, help: note)
     }
 
     private var isSelected: Bool { backgroundStyle == .emphasized }
