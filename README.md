@@ -124,6 +124,12 @@ is missing and why: for instance that it's silent, that its file is damaged or t
 Under My Vibes you can name a vibe and give it example songs; the app lists the songs closest to what
 the examples share. Adding good matches as examples sharpens it.
 
+"Not this", the thumbs down on a suggestion, stops a song and any other copies of it from being suggested for that vibe. Songs that sound
+more like one turned down than like any example then go further down the list. In VibeMix another song takes its place, but the rest aren't
+ranked differently. "Turned down" above the list shows those songs, to allow them again; adding one as an example does that too. With 270
+made-up users of a real library, who each wanted a genre, some also with or without vocals or calm or intense, and turned down up to four
+wrong songs at a time, 70% of the suggestions fitted after four rounds, against 67% if songs were only hidden and 58% at the start.
+
 Drag the example songs into any order; double-click a song to open its page.
 
 VibeMix, a switch on a vibe's page, picks the songs under "More like these" to fill the gaps between the examples, in the order

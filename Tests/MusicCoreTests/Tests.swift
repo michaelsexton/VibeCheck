@@ -267,6 +267,23 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // Two examples point at what lies between them; ones that weren't heard are ignored.
     #expect(Set(index.matching(["04", "08", "none"], limit: 3)) == ["05", "06", "07"])
     #expect(index.matching(["none"], limit: 3).isEmpty && index.matching([], limit: 3).isEmpty)
+    // A song that is turned down isn't suggested, and those on its side of the examples go down.
+    var kinds = VibeVectors()
+    for (id, vector) in ["example": [1, 0, 0], "wrong": [1, 0.8, 0], "like wrong": [1, 0.8, 0.2], "other side": [1, -0.9, 0.2]] as KeyValuePairs<String, [Float]> {
+        kinds.append(id, vector)
+        // Opposites, so that the average is in the middle.
+        kinds.append("not \(id)", vector.map { -$0 })
+    }
+    let learner = VibeIndex(kinds)
+    #expect(learner.matching(["example"], limit: 3) == ["wrong", "like wrong", "other side"])
+    #expect(learner.matching(["example"], rejected: ["wrong"], limit: 2) == ["other side", "like wrong"])
+    #expect(learner.matching(["example"], rejected: ["none", "example"], limit: 3) == ["wrong", "like wrong", "other side"])
+    var vibe = CustomVibe(name: "Night", examples: ["a"])
+    vibe.reject(["a", "b", "c"])
+    vibe.reject(["b"])
+    #expect(vibe.rejected == ["b", "c"])
+    vibe.allow(["b"])
+    #expect(vibe.rejected == ["c"])
     #expect(index.place(of: "00", on: .dark) == 0 && index.place(of: "20", on: .dark) == 1 && index.place(of: "10", on: .dark) == 0.5)
     #expect(index.description(of: "20") == ["Menacing"])
     #expect(index.description(of: "00") == ["Bright", "Calm"] && index.description(of: "10").isEmpty)

@@ -11,6 +11,7 @@ struct VibeDetail: View {
     @State private var matches: [Track] = []
     @State private var mix: VibeMix?
     @State private var isPicking = false
+    @State private var showsRejected = false
     /// Picks that nothing else could take the place of.
     @State private var unswappable: Set<Track.ID> = []
     @AppStorage("mixHalfAndDouble") private var halfAndDouble = false
@@ -51,13 +52,18 @@ struct VibeDetail: View {
                                     .foregroundStyle(.secondary)
                             }
                             ForEach(matches) { track in
-                                row(track, "plus.circle", "Add as an example") { library.add([track.id], to: vibe.id) }
+                                row(track, isSuggestion: true, "plus.circle", "Add as an example") { library.add([track.id], to: vibe.id) }
                             }
                         }
                     } header: {
                         HStack {
                             Text("More like these")
                             Spacer()
+                            if !rejected.isEmpty {
+                                Button("\(rejected.count) turned down") { showsRejected = true }.buttonStyle(.borderless)
+                                    .help("Songs you said don’t have this vibe")
+                                    .popover(isPresented: $showsRejected, arrowEdge: .bottom) { RejectedSongs(songs: rejected) { library.allow([$0], for: vibe.id) } }
+                            }
                             if isMix {
                                 if isPicking { ProgressView().controlSize(.small) }
                                 Group {
@@ -77,7 +83,10 @@ struct VibeDetail: View {
                         Button("Play") { player.play(track, in: songs) }
                     }
                     if !ids.isEmpty {
-                        if !ids.isSubset(of: vibe.examples) { Button("Add as Example") { add(ids) } }
+                        if !ids.isSubset(of: vibe.examples) {
+                            Button("Add as Example") { add(ids) }
+                            Button("Not This") { reject(ids.subtracting(vibe.examples)) }.disabled(isPicking)
+                        }
                         if !ids.isDisjoint(with: vibe.examples) { Button("Remove From This Vibe") { library.remove(ids, from: vibe.id) } }
                     }
                 } primaryAction: { ids in
@@ -85,7 +94,7 @@ struct VibeDetail: View {
                 }
             }
         }
-        .task(id: "\(library.revision) \(vibe.examples)") {
+        .task(id: "\(library.revision) \(vibe.examples) \(vibe.rejected ?? [])") {
             let found = await library.matches(for: vibe)
             if !Task.isCancelled { matches = found }
         }
@@ -108,6 +117,35 @@ struct VibeDetail: View {
     }
 
     private func add(_ ids: Set<Track.ID>) { library.add(ids, to: vibe.id, in: isMix ? mix ?? VibeMix() : VibeMix()) }
+
+    /// Songs turned down, latest first.
+    private var rejected: [Track] { (vibe.rejected ?? []).reversed().compactMap(library.track) }
+
+    /// Turns songs down for good. In a mix, others that fit there take their places.
+    private func reject(_ ids: Set<Track.ID>) {
+        library.reject(ids, from: vibe.id)
+        selection.subtract(ids)
+        guard isMix, let shown = mix?.picks.map(\.id).filter(ids.contains), !shown.isEmpty else { return }
+        isPicking = true
+        Task {
+            for id in shown {
+                guard let now = library.customVibes.first(where: { $0.id == vibe.id }) else { break }
+                if let swapped = await library.swap(id, in: now, halfAndDouble: halfAndDouble) { mix = swapped }
+            }
+            // Works out afresh what is left if one of them had no replacement.
+            if let now = library.customVibes.first(where: { $0.id == vibe.id }) { mix = await library.mix(for: now, halfAndDouble: halfAndDouble) }
+            unswappable = []
+            isPicking = false
+        }
+    }
+
+    private func rejectButton(_ track: Track) -> some View {
+        Button { reject([track.id]) } label: { Image(systemName: "hand.thumbsdown").font(.title3) }
+            .buttonStyle(.plain).foregroundStyle(.secondary).disabled(isPicking)
+            .help(isMix ? "Not this: puts another song here, and stops suggesting this one for this vibe"
+                : "Not this: stops suggesting it for this vibe, and suggests fewer songs like it")
+            .accessibilityLabel("Not this: \(track.title)")
+    }
 
     private func swap(_ id: Track.ID) {
         isPicking = true
@@ -196,6 +234,7 @@ struct VibeDetail: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(isPicking || unswappable.contains(step.id))
                 .help(unswappable.contains(step.id) ? "No other song in your library fits here" : "Swap this song for the next best one that fits here")
                 .accessibilityLabel("Swap for another song: \(step.track.title)")
+            rejectButton(step.track)
             Button { add([step.id]) } label: { Image(systemName: "plus.circle").font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Add as an example, in this place").accessibilityLabel("Add as an example: \(step.track.title)")
         }
@@ -215,17 +254,44 @@ struct VibeDetail: View {
         return Transition.match(from: examples[place - 1], to: track, preferTags: library.preferTags) == nil ? nil : examples[place - 1]
     }
 
-    private func row(_ track: Track, after previous: Track? = nil, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+    private func row(_ track: Track, after previous: Track? = nil, isSuggestion: Bool = false, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             SongListRow(track: track, showArtist: true, preferTags: library.preferTags,
                         playing: player.track?.id == track.id && player.isPlaying) {
                 player.toggle(track, in: songs)
             }
-            TransitionButton(from: previous, to: track, preferTags: library.preferTags, player: player)
+            if isSuggestion { rejectButton(track) } else { TransitionButton(from: previous, to: track, preferTags: library.preferTags, player: player) }
             Button(action: action) { Image(systemName: symbol).font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help(label).accessibilityLabel("\(label): \(track.title)")
         }
         .tag(track.id)
+    }
+}
+
+private struct RejectedSongs: View {
+    let songs: [Track]
+    let allow: (Track.ID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Not this vibe").font(.headline)
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(songs) { track in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(track.title).lineLimit(1)
+                                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Button("Allow Again") { allow(track.id) }.help("Lets this song be suggested for this vibe again")
+                        }
+                    }
+                }
+            }
+            .frame(height: min(320, Double(songs.count) * 42))
+        }
+        .padding(16).frame(width: 360)
     }
 }
 

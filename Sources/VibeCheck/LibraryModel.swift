@@ -650,10 +650,21 @@ final class LibraryModel {
     private(set) var vibes = VibeIndex()
 
     func matches(for vibe: CustomVibe) async -> [Track] {
-        let vibes = vibes
-        let ids = await Task.detached(priority: .userInitiated) { vibes.matching(vibe.examples, limit: 50) }.value
+        let vibes = vibes, rejected = hidden(from: vibe).sorted()
+        let ids = await Task.detached(priority: .userInitiated) { vibes.matching(vibe.examples, rejected: rejected, limit: 50) }.value
         return ids.compactMap { tracks[$0] }
     }
+
+    /// The songs that were turned down for a vibe, with any other copies of them.
+    private func hidden(from vibe: CustomVibe) -> Set<Track.ID> {
+        let rejected = vibe.rejected ?? []
+        let copies = rejected.compactMap { tracks[$0] }.flatMap { groups.bySong[SongName.key(title: $0.title, artist: $0.artist)] ?? [] }
+        return Set(rejected + copies).subtracting(vibe.examples)
+    }
+
+    func reject(_ songs: some Sequence<Track.ID>, from id: CustomVibe.ID) { changeVibe(id) { $0.reject(songs) } }
+    /// Lets songs that were turned down be suggested again.
+    func allow(_ songs: Set<Track.ID>, for id: CustomVibe.ID) { changeVibe(id) { $0.allow(songs) } }
 
     /// The mixes made so far, kept so that one doesn't change while it's being looked at, played or exported.
     @ObservationIgnored private var mixes: [CustomVibe.ID: (from: MixSource, mix: VibeMix)] = [:]
@@ -690,13 +701,14 @@ final class LibraryModel {
     /// since, and `others` picks the best that haven't been shown yet.
     func mix(for vibe: CustomVibe, halfAndDouble: Bool, _ change: MixChange? = nil) async -> VibeMix {
         let source = mixSource(for: vibe, halfAndDouble: halfAndDouble)
-        if change == nil, let known = mixes[vibe.id], known.from == source { return known.mix }
+        let hidden = hidden(from: vibe)
+        if change == nil, let known = mixes[vibe.id], known.from == source, !known.mix.picks.contains(where: { hidden.contains($0.id) }) { return known.mix }
         var skipped = change == .refresh ? [] : skipped[vibe.id] ?? []
         if change == .others, let shown = mixes[vibe.id]?.mix { skipped.formUnion(shown.picks.map(\.id)) }
         let skipping = skipped.compactMap { self.tracks[$0] }
         let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
         let work = Task.detached(priority: .userInitiated) {
-            VibeMix(own: source.own.compactMap { tracks[$0] }, library: tracks.values, skipping: skipping, vibes: vibes,
+            VibeMix(own: source.own.compactMap { tracks[$0] }, library: tracks.values.filter { !hidden.contains($0.id) }, skipping: skipping, vibes: vibes,
                     songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } },
                     preferTags: preferTags, includeHalfAndDouble: halfAndDouble)
         }
@@ -718,10 +730,11 @@ final class LibraryModel {
         guard let known = mixes[vibe.id], known.from == source, known.mix.picks.contains(where: { $0.id == id }) else {
             return await mix(for: vibe, halfAndDouble: halfAndDouble)
         }
+        let hidden = hidden(from: vibe)
         let old = known.mix, skipping = (skipped[vibe.id] ?? []).compactMap { self.tracks[$0] }
         let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
         let swapped = await Task.detached(priority: .userInitiated) {
-            old.swapping(id, library: tracks.values, skipping: skipping, vibes: vibes,
+            old.swapping(id, library: tracks.values.filter { !hidden.contains($0.id) }, skipping: skipping, vibes: vibes,
                          songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } },
                          preferTags: preferTags, includeHalfAndDouble: halfAndDouble)
         }.value
@@ -835,7 +848,10 @@ final class LibraryModel {
 
     /// Adds examples after the others, or where they are in `mix`.
     func add(_ songs: some Sequence<Track.ID>, to id: CustomVibe.ID, in mix: VibeMix = VibeMix()) {
-        changeVibe(id) { $0.examples = mix.adding(Set(songs), to: $0.examples) }
+        changeVibe(id) {
+            $0.examples = mix.adding(Set(songs), to: $0.examples)
+            $0.allow(Set($0.examples))
+        }
     }
 
     func remove(_ songs: Set<Track.ID>, from id: CustomVibe.ID) { changeVibe(id) { $0.examples.removeAll(where: songs.contains) } }

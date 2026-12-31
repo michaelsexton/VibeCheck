@@ -49,6 +49,17 @@ public struct CustomVibe: Identifiable, Codable, Hashable, Sendable {
     public var examples: [Track.ID]
     /// Whether to suggest songs that lead from each example to the next, rather than those most like them. Nil is no.
     public var isMix: Bool?
+    /// Suggestions the user said don't have this vibe, latest last. Nil is none.
+    public var rejected: [Track.ID]?
+
+    /// Turns songs down as suggestions. Examples can't be.
+    public mutating func reject(_ songs: some Sequence<Track.ID>) {
+        let known = Set(examples + (rejected ?? []))
+        rejected = (rejected ?? []) + songs.filter { !known.contains($0) }
+    }
+
+    /// Adding a song as an example, or allowing it, takes back that it was turned down.
+    public mutating func allow(_ songs: Set<Track.ID>) { rejected?.removeAll(where: songs.contains) }
 
     public init(id: UUID = UUID(), name: String, examples: [Track.ID] = []) {
         self.id = id
@@ -267,17 +278,37 @@ public struct VibeIndex: Sendable {
 
     public func nearest(to id: Track.ID, limit: Int) -> [Track.ID] { matching([id], limit: limit) }
 
-    /// Songs that best fit what the examples have in common, closest first.
-    public func matching(_ examples: [Track.ID], limit: Int) -> [Track.ID] {
+    /// How alike every song is to whichever of these it is most like.
+    private func closest(to songs: Set<Int>) -> [Float] {
+        var best = [Float](repeating: -1, count: vectors.ids.count)
+        for row in songs where distances[row] > 0 {
+            let direction = Math.divide(Math.subtract(vectors.vector(row)[...], average[...]), distances[row])
+            let offset = Math.dot(average, direction), along = vectors.along(direction)
+            for i in best.indices where distances[i] > 0 { best[i] = max(best[i], (along[i] - offset) / distances[i]) }
+        }
+        return best
+    }
+
+    /// Songs that best fit what the examples have in common, closest first. Those in `rejected` are left out, and songs that
+    /// sound more like one of them than like any example go down by how much more.
+    public func matching(_ examples: [Track.ID], rejected: [Track.ID] = [], limit: Int) -> [Track.ID] {
         let known = Set(examples.compactMap { rows[$0] })
         guard !known.isEmpty else { return [] }
         var shared = [Float](repeating: 0, count: vectors.size)
         for row in known.sorted() where distances[row] > 0 {
             shared = Math.add(shared, Math.divide(Math.subtract(vectors.vector(row)[...], average[...]), distances[row]))
         }
+        let length = Math.dot(shared, shared).squareRoot()
+        if length > 0 { shared = Math.divide(shared, length) }
         let offset = Math.dot(average, shared)
-        let likeness = zip(vectors.along(shared), distances).map { $1 > 0 ? ($0 - offset) / $1 : 0 }
-        let ranked = likeness.indices.filter { !known.contains($0) }.sorted { a, b in
+        var likeness = zip(vectors.along(shared), distances).map { $1 > 0 ? ($0 - offset) / $1 : 0 }
+        let wrong = Set(rejected.compactMap { rows[$0] }).subtracting(known)
+        if !wrong.isEmpty {
+            // Tried against other ways of learning with made-up users who wanted a genre, with or without vocals, or calm or intense.
+            let own = closest(to: known), other = closest(to: wrong)
+            for i in likeness.indices { likeness[i] -= max(0, other[i] - own[i]) }
+        }
+        let ranked = likeness.indices.filter { !known.contains($0) && !wrong.contains($0) }.sorted { a, b in
             likeness[a] == likeness[b] ? vectors.ids[a] < vectors.ids[b] : likeness[a] > likeness[b]
         }
         return ranked.prefix(limit).map { vectors.ids[$0] }
