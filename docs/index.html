@@ -79,6 +79,22 @@ nav .logo{display:flex;align-items:center;gap:8px;margin-right:auto;font:800 21p
 .steps small{font:500 clamp(13px,1.3vw,15px)/1.5 system-ui,sans-serif}
 .steps .mine{background:var(--plum);color:#fff}
 
+/* Sets */
+.sets{background:var(--pink)}
+.shapes{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.shapes button{min-height:44px;padding:0 18px;border-radius:22px;border:2px solid var(--plum);background:none;color:inherit;font:700 16px var(--round);cursor:pointer}
+.shapes button:hover{background:#fff6}
+.shapes button[aria-pressed=true]{background:var(--plum);color:#fff}
+.set{display:flex;align-items:flex-end;gap:clamp(3px,.6vw,8px);height:280px}
+.set i{border-radius:8px 8px 0 0;background:#fff9;transition:height .4s}
+.set i:first-child{background:var(--plum)}
+
+/* Health */
+.songs{list-style:none;margin:0;padding:0}
+.songs li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 16px;padding:15px 0;border-top:1px solid #3a2a5226;font-weight:600}
+.tag{border-radius:14px;padding:3px 13px;font-size:15px}
+.red{background:#ffd3d6;color:#8c1424}.amber{background:#ffe3b0;color:#6b4300}.green{background:#cdeed3;color:#14532a}.blue{background:#d5e4ff;color:#1b3f86}
+
 /* Build */
 .build{background:var(--plum);color:#fff}
 pre{overflow-x:auto;margin:0;padding:24px;border-radius:18px;background:#271b39;font:14px/1.9 ui-monospace,Menlo,monospace}
@@ -92,8 +108,9 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
   nav a:not(.logo):not(.keep){display:none}
   .mascot{max-width:330px}
   .steps{height:250px}
+  .songs{order:1}
 }
-@media(prefers-reduced-motion:reduce){.head{animation:none;transform:rotate(-9deg)}html{scroll-behavior:auto}}
+@media(prefers-reduced-motion:reduce){.head{animation:none;transform:rotate(-9deg)}.set i{transition:none}html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
@@ -104,6 +121,8 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
     <a href="#keys">Keys</a>
     <a href="#vibes">Vibes</a>
     <a href="#vibemix">VibeMix</a>
+    <a href="#sets">Sets</a>
+    <a href="#health">Health</a>
     <a class="keep" href="https://github.com/michaelsexton/VibeCheck">GitHub</a>
   </nav>
   <div class="two">
@@ -177,11 +196,38 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
   <p class="small">An example route from 90 BPM in B major to 110 BPM in A minor. The dark bars are your songs; the five between are VibeMix's.</p>
 </div></section>
 
+<section class="band sets" id="sets"><div class="in two">
+  <div>
+    <h2>Build a whole set from one song</h2>
+    <p>Pick a song to start with, a length from 30 minutes to three hours, and how intense it should get. VibeCheck drafts the rest from your library, and each song mixes into the next.</p>
+    <p>Not quite right? Try other songs. Then save the set as a vibe to reorder, change and export it.</p>
+    <div class="shapes" id="shapes" role="group" aria-label="Shape of the set"></div>
+  </div>
+  <div>
+    <div class="set" id="set" role="img"></div>
+    <p class="small">An example, not a real set. Each bar is a song: the wider, the longer, and the taller, the more intense. The dark one is yours.</p>
+  </div>
+</div></section>
+
+<section class="band" id="health"><div class="in two">
+  <ul class="songs" aria-label="Examples of song health">
+    <li>Lossless copy <span class="tag blue">Lossless: FLAC</span></li>
+    <li>Good MP3 <span class="tag green">High bitrate: 320 kbps MP3</span></li>
+    <li>Old MP3 <span class="tag amber">Low bitrate: 128 kbps MP3</span></li>
+    <li>Broken file <span class="tag red">Damaged</span></li>
+  </ul>
+  <div>
+    <h2>Know which songs need a better copy</h2>
+    <p>VibeCheck reads each file from start to end to find its real bitrate and any damage, such as a song that stops early. You see the result on the song's page.</p>
+    <p>The Health page gathers them in one place, along with duplicates, missing tags and genres that may be wrong. Add the damaged ones to your Wanted list, or look for a new copy.</p>
+  </div>
+</div></section>
+
 <section class="band build" id="build"><div class="in two">
   <div>
     <h2>Build it for your Mac</h2>
     <p>You need macOS 14 or later and the Xcode Command Line Tools. You don't need the full Xcode.</p>
-    <p>The models behind vibes and suggested genres are too large for the repository. The app works without them, minus those features, and the readme explains how to add them.</p>
+    <p>The models behind vibes, set shapes and suggested genres are too large for the repository. The app works without them, minus those features, and the readme explains how to add them.</p>
     <div class="buttons"><a class="button" href="https://github.com/michaelsexton/VibeCheck#readme">Read the readme</a></div>
   </div>
   <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/michaelsexton/VibeCheck.git
@@ -242,6 +288,31 @@ open build/VibeCheck.app</code></pre>
 
   $('steps').innerHTML = [[90,'1B'],[93,'12B'],[96,'11B'],[100,'10B'],[103,'9B'],[106,'8B'],[110,'8A']]
     .map(([bpm, key], i, all) => `<div class="${i % (all.length - 1) ? '' : 'mine'}" style="height:${40 + (bpm - 90) * 3}%">${bpm}<small>${key}</small></div>`).join('');
+
+  // The same shapes as the app (SetDraft.swift), from a song at 0.4. Lengths are in minutes, and songs land a little off the shape.
+  const from = .4, high = .95, low = .05, top = .65;
+  const shapes = {
+    'Steady': () => from,
+    'Build to intense': at => from + (high - from) * at,
+    'Wind down to calm': at => from + (low - from) * at,
+    'Build, then ease off': at => at < top ? from + (high - from) * at / top : high + (from - high) * (at - top) / (1 - top),
+  };
+  const lengths = [4.6, 3.4, 5.2, 4, 3.6, 6, 4.4, 3.8, 5, 4.2, 3.2, 4.8, 3.9, 4.1];
+  const off = [0, .03, -.02, .04, 0, -.03, .02, -.04, .01, .03, -.02, .02, -.03, .01];
+  const total = lengths.reduce((a, b) => a + b);
+  $('set').innerHTML = lengths.map(l => `<i style="flex:${l} 0 0"></i>`).join('');
+  $('shapes').innerHTML = Object.keys(shapes).map(name => `<button type="button">${name}</button>`).join('');
+  const draw = name => {
+    let at = 0;
+    lengths.forEach((l, i) => {
+      $('set').children[i].style.height = Math.max(3, (shapes[name](at / total) + off[i]) * 100) + '%';
+      at += l;
+    });
+    $('set').setAttribute('aria-label', `Intensity of each song in an example set: ${name.toLowerCase()}`);
+    for (const b of $('shapes').children) b.setAttribute('aria-pressed', b.textContent === name);
+  };
+  $('shapes').onclick = e => { const b = e.target.closest('button'); if (b) draw(b.textContent); };
+  draw('Build to intense');
 }
 </script>
 </body>
