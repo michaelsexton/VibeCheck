@@ -70,10 +70,10 @@ public struct SetDraft: Sendable {
                             if way.names.contains(labels.name) { continue }
                             let away = distances[song] ?? distance(song)
                             distances[song] = away
-                            // An intensity off by a fifth weighs about as much as a distant genre.
+                            // The shape comes first: an intensity off by a twelfth weighs as much as a distant genre.
                             var cost = way.cost + away + VibeMix.Finder.cost(relation, change: edges.start.bpm / way.end.bpm - 1)
-                            cost += abs(log(edges.end.bpm / tempo)) + 0.4 * (intensities[song].map { abs($0 - wanted) } ?? 0.4)
-                            if way.artists.contains(labels.artist) { cost += 0.15 }
+                            cost += VibeMix.Finder.offCourse(edges.end.bpm, from: tempo) + 6 * (intensities[song].map { abs($0 - wanted) } ?? 0.4)
+                            if way.artists.contains(labels.artist) { cost += 2 * VibeMix.sameArtist }
                             next.append((i, song, cost))
                         }
                     }

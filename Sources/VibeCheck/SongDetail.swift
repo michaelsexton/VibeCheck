@@ -165,9 +165,12 @@ struct SongDetail: View {
                 // in the layout of one here, seemingly never settling on which rows were on screen.
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(matches.prefix(matchesShown)) { match in
-                        SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
-                                note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: match.tempoLabel,
-                                open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
+                        HStack(spacing: 12) {
+                            SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
+                                    note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: match.tempoLabel,
+                                    open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
+                            TransitionButton(from: track, to: match.track, preferTags: library.preferTags, player: player)
+                        }
                     }
                 }
                 if matches.count > Self.fewMatches {

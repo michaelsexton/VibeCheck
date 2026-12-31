@@ -5,6 +5,7 @@
 typealias Math = AppleMath
 typealias RealFFT = AppleFFT
 typealias AudioDecoder = AppleAudioDecoder
+public typealias TransitionMixer = AppleTransitionMixer
 typealias FileTags = AppleTags
 typealias Model = CoreMLModel
 typealias InstrumentClassifier = AppleInstrumentClassifier

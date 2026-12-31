@@ -900,6 +900,7 @@ final class LibraryModel {
             // Skip this very song and other copies of it.
             let copies = Set(groups.bySong[SongName.key(title: track.title, artist: track.artist)] ?? []).union([track.id])
             let matches = MixMatch.find(for: track, in: tracks.values, preferTags: preferTags, includeHalfAndDouble: halfAndDouble)
+                .filter { !copies.contains($0.id) }
             var finder = GenreFinder { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } }
             var genres: [Track.ID: GenreMatch] = [:]
             for match in matches { genres[match.id] = finder.compare(match.track, with: track) }

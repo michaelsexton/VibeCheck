@@ -52,6 +52,13 @@ enum AppleAudioDecoder: AudioDecoding {
         return excerpts
     }
 
+    static func decodeEdge(url: URL, sampleRate: Double, seconds: Double, atEnd: Bool) async throws -> (start: Double, samples: [Float]) {
+        // Places in the file have to be exact, for beats to line up.
+        let (asset, track, duration) = try await open(url, precise: true)
+        let start = atEnd ? max(0, duration - seconds) : 0
+        return (start, try await read(asset, track, sampleRate: sampleRate, range: (start, min(seconds, duration)), expected: min(seconds, duration) + 1))
+    }
+
     static func meansDamage(_ error: any Error) -> Bool { (error as NSError).domain == AVFoundationErrorDomain }
 
     private static func open(_ url: URL, precise: Bool = false) async throws -> (AVURLAsset, AVAssetTrack, duration: Double) {

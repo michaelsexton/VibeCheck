@@ -88,9 +88,12 @@ struct SetSheet: View {
     }
 
     private func row(_ track: Track, _ step: VibeMix.Step?, after before: Track? = nil) -> some View {
-        SongRow(track: track, preferTags: library.preferTags, playing: player.track?.id == track.id && player.isPlaying,
-                note: step?.match.relation.label ?? "Your song", vibe: before.flatMap { library.vibes.comparison(of: track.id, with: $0.id) },
-                genre: step?.genre, tempo: step?.match.tempoLabel, play: { player.toggle(track, in: draft?.songs ?? [track]) })
+        HStack(spacing: 12) {
+            SongRow(track: track, preferTags: library.preferTags, playing: player.track?.id == track.id && player.isPlaying,
+                    note: step?.match.relation.label ?? "Your song", vibe: before.flatMap { library.vibes.comparison(of: track.id, with: $0.id) },
+                    genre: step?.genre, tempo: step?.match.tempoLabel, play: { player.toggle(track, in: draft?.songs ?? [track]) })
+            TransitionButton(from: before, to: track, preferTags: library.preferTags, player: player)
+        }
     }
 }
 

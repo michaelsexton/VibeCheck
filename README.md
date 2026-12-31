@@ -111,7 +111,7 @@ so take the words as a good guess. `--only-scales` changes them without listenin
 The song page describes a song in words, with its genre ("Dark, airy trip hop"), using the two that stand out most. Words that say much the same, such as euphoric and bright, aren't
 used together, "menacing" stands for dark and intense, and electronic genres aren't also called synthetic or organic, nor rock genres (or new wave) organic. Downtempo and trip hop can be organic, as they often use real players or samples of them. Mixes well
 says how each match compares: "Darker, calmer" where they are at least a third of the
-library apart on a scale, naming the two biggest differences, or "Same vibe" if they are on at most one of the six. Matches closest in vibe and genre come first, and equally close ones go by tempo and key.
+library apart on a scale, naming the two biggest differences, or "Same vibe" if they are on at most one of the six. Tempo and key only decide which songs are listed. Their order is by how much they sound like this one to CLAP and how close their genre is, so a song in the relative key and 3% faster comes before one in the same key and tempo that sounds different or is in another genre. Other copies of the song are left out.
 
 Genres are compared with a hand-drawn map of which ones border on each other (`GenreMap`): chillwave is close to dream pop
 and synthpop, related to shoegaze, and far from death metal. It copes with different spellings and with several genres in one tag. A
@@ -127,8 +127,8 @@ the examples share. Adding good matches as examples sharpens it.
 Drag the example songs into any order; double-click a song to open its page.
 
 VibeMix, a switch on a vibe's page, picks the songs under "More like these" to fill the gaps between the examples, in the order
-they're in. Each song starts within ±6% of the tempo the last one ended at and in a key that mixes with it. Among those that fit, it
-prefers songs whose vibe and genre lie between the two examples, and different artists. From 90 BPM in B major to 110 in A minor takes five
+they're in. Each song starts within ±6% of the tempo the last one ended at and in a key that mixes with it. Those are limits: among the songs within them, only vibe
+and genre count, which should lie between the two examples, and different artists are preferred. From 90 BPM in B major to 110 in A minor takes five
 songs. Before the first example come some that would lead into it, and after the last some that would mix well next; neither are part of the mix
 until you add them as examples. A pick that is added goes where it is in the mix. Of the ten before and
 after, at least two are in each of the four keys that mix (for 10A: 10A, 10B, 9A and 11A), as far as there are songs with a close enough vibe and genre. The picks stay until the examples or their order change.
@@ -141,19 +141,30 @@ Export Vibe to Playlist writes an M3U that points to the files where they are no
 Playlist. Export Vibe as a Package writes a zip with a copy of each song and an M3U that finds them wherever the folder is put. In there,
 files are numbered and named in plain letters, so that any system can read them; their tags stay as they are.
 
+CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAION's
+`larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.
+
 ## Sets
 
 "Build a Set…", on a song's page or by right-clicking it, drafts 30 minutes to three hours of music that starts with that song. Every song mixes with the next as in
 VibeMix, and the intensity follows a shape: steady, building up, winding down, or building and then easing off. A chart shows each song's
-intensity against the shape. It keeps close to the first song's genre and uses each artist once where it can; the tempo rises and falls by up to
-12% with the intensity. "Try Other Songs" makes another one without those shown. Saving it makes a vibe with the songs in order, to change
+intensity against the shape. It keeps close to the first song's vibe and genre and uses each artist once where it can; the tempo is kept within
+6% of one that rises and falls by up to 12% with the intensity. "Try Other Songs" makes another one without those shown. Saving it makes a vibe with the songs in order, to change
 and export like any other. The length is that of the songs in full, without the time they overlap.
 
 An hour takes about a second to draft from 61,000 songs (`SetDraft`). On four quite different starting songs, songs were on average 0.01 to 0.04 of the
 scale away from the intensity asked for. Damaged files are left out of sets and VibeMix.
 
-CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAION's
-`larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.
+## Hearing a transition
+
+The headphones button plays the end of one song into the start of the next. It's beside each song in Mixes well, VibeMix and a set's draft,
+and beside a vibe's examples where the one before mixes into it. You hear about ten seconds of the first song, both for 32 beats (8 to 20
+seconds), then the second. The second is sped up or slowed down to match, without changing its pitch. Fades and silence are skipped. The space bar
+stops it, and it doesn't count as a play. The files aren't changed.
+
+Beats are lined up by the notes heard in both songs (`Transition`), which also corrects a BPM that is up to 1.5% off. In 150 random pairs from
+a real library, 80 had a beat clear enough in both to do so; for the rest the player says so. With the tempo deliberately wrong, 3% passed as
+clear. It takes about a quarter of a second to prepare. `music-analyze --transition <first> <second> <output.wav>` saves one to a file.
 
 ## Albums
 

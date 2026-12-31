@@ -36,8 +36,16 @@ if arguments.count == 2, arguments[0] == "--benchmark" {
             print("\(format)\t\(report.damage.map { "\($0.kind.rawValue) \($0.seconds.map { String(format: "%.1f s", $0) } ?? "")" } ?? "ok")\t\(path)")
         } catch { print("unreadable\t\(error.localizedDescription)\t\(path)") }
     }
+} else if arguments.count == 4, arguments[0] == "--transition" {
+    let (from, to) = (URL(fileURLWithPath: arguments[1]), URL(fileURLWithPath: arguments[2]))
+    let a = try await AudioAnalyzer.analyze(url: from), b = try await AudioAnalyzer.analyze(url: to)
+    guard let bpm = a.ending?.bpm ?? a.bpm, let other = b.opening?.bpm ?? b.bpm else { fatalError("no BPM found") }
+    let transition = try await Transition.find(from: from, to: to, bpm: bpm, speed: bpm / other)
+    try await TransitionMixer.write(transition, to: URL(fileURLWithPath: arguments[3]))
+    print(String(format: "%.1f to %.1f BPM, speed %.4f (from %.4f), from %.2f s, in at %.2f s for %.1f s, second from %.2f s, fit %.2f",
+                 bpm, other, transition.speed, bpm / other, transition.start, transition.lead, transition.overlap, transition.entry, transition.fit))
 } else if arguments.isEmpty {
-    print("usage: music-analyze <audio files…>\n       music-analyze --benchmark <manifest.json>\n       music-analyze --similar <artist>\n       music-analyze --similar-songs <artist> <title>\n       music-analyze --vibe <Models folder> <audio files…>\n       music-analyze --inspect <audio files…>")
+    print("usage: music-analyze <audio files…>\n       music-analyze --benchmark <manifest.json>\n       music-analyze --similar <artist>\n       music-analyze --similar-songs <artist> <title>\n       music-analyze --vibe <Models folder> <audio files…>\n       music-analyze --inspect <audio files…>\n       music-analyze --transition <first song> <second song> <output.wav>")
 } else {
     for path in arguments {
         let name = URL(fileURLWithPath: path).lastPathComponent

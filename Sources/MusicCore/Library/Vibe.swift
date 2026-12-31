@@ -205,13 +205,25 @@ public struct VibeIndex: Sendable {
         return phrase.prefix(1).uppercased() + phrase.dropFirst()
     }
 
-    /// Puts the songs closest to `id` in vibe and genre first, otherwise keeping the order. A vibe that differs on
-    /// every scale counts as much as a distant genre. Songs not known to be close go after those that are.
+    /// Puts the songs closest to `id` in vibe and genre first. Tempo and key only decide which songs mix at all, so they
+    /// don't count here, except that equally close ones keep their order.
     public func closestFirst(_ matches: [MixMatch], to id: Track.ID, genres: [Track.ID: GenreMatch]) -> [MixMatch] {
-        let ranks = matches.map { match in
-            (differences(of: match.id, from: id).map { steps($0.count) } ?? 1) + (genres[match.id]?.closeness ?? .related).rawValue
+        let likeness = likeness(to: id)
+        let distances = matches.map { Self.distance(likeness: likeness?($0.id), genre: genres[$0.id]?.closeness) }
+        return matches.indices.sorted { (distances[$0], $0) < (distances[$1], $1) }.map { matches[$0] }
+    }
+
+    /// How far apart two songs are in vibe and genre: 0 if they sound the same and share a genre. A distant genre counts as much
+    /// as going from sounding very alike to only somewhat. A song that hasn't been heard is neither alike nor different.
+    static func distance(likeness: Float?, genre: GenreCloseness?) -> Double {
+        let apart = switch genre {
+        case .same: 0.0
+        case .close: 0.05
+        case .related: 0.15
+        case nil: 0.25
+        case .distant: 0.5
         }
-        return matches.indices.sorted { (ranks[$0], $0) < (ranks[$1], $1) }.map { matches[$0] }
+        return 1 - Double(likeness ?? 0) + apart
     }
 
     /// From 0 for none of the scales to 3 for all of them, however many there are, so that adding

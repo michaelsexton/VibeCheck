@@ -291,7 +291,68 @@ private struct WithPlayer: ViewModifier {
     func body(content: Content) -> some View {
         VStack(spacing: 0) {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if player.track != nil, showsPlayer { PlayerBar() }
+            // Always shown, as the button that started it may have been scrolled away.
+            if let preview = player.preview { PreviewBar(preview: preview) } else if player.track != nil, showsPlayer { PlayerBar() }
+        }
+    }
+}
+
+private struct PreviewBar: View {
+    @Environment(Player.self) private var player
+    let preview: Player.Preview
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button { player.stopPreview() } label: { Image(systemName: "stop.fill").font(.title2).frame(width: 24) }
+                .buttonStyle(.plain).help("Stop the preview").accessibilityLabel("Stop the preview")
+            VStack(alignment: .leading) {
+                Text("\(preview.from.title) into \(preview.to.title)").fontWeight(.medium)
+                Text(status).font(.caption).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            Spacer()
+            if let transition = preview.transition {
+                ProgressView(value: min(preview.position, transition.duration), total: transition.duration).frame(width: 220).accessibilityLabel("Position")
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 50).background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private var status: String {
+        guard let transition = preview.transition else { return "Lining up the beats…" }
+        let change = (transition.speed - 1) * 100
+        let tempo = abs(change) < 0.05 ? "Same tempo" : "Second song played \(abs(change).formatted(.number.precision(.fractionLength(1))))% \(change > 0 ? "faster" : "slower")"
+        return transition.fit < Transition.clearFit ? tempo + ". No clear beat to line up here." : tempo
+    }
+}
+
+/// Plays one song into the next. Takes the player and library as values; see BPMCell.
+struct TransitionButton: View {
+    /// Nil keeps the space, so that rows line up.
+    let from: Track?
+    let to: Track
+    let preferTags: Bool
+    let player: Player
+
+    var body: some View {
+        if let from {
+            let mine = player.preview?.isOf(from, to) == true
+            Button { mine ? player.stopPreview() : player.preview(from: from, to: to, preferTags: preferTags) } label: {
+                if mine, player.preview?.transition == nil { ProgressView().controlSize(.small).frame(width: 20) } else {
+                    Image(systemName: mine ? "stop.circle" : "headphones").font(.title3).frame(width: 20)
+                }
+            }
+            .buttonStyle(.plain).foregroundStyle(mine ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .help(mine ? "Stop the preview" : "Hear “\(from.title)” mix into “\(to.title)”")
+            .accessibilityLabel(mine ? "Stop the preview" : "Hear \(from.title) mix into \(to.title)")
+            .alert("The preview couldn’t be played", isPresented: Binding(
+                get: { player.previewFailure.map { $0.from == from.id && $0.to == to.id } ?? false }, set: { if !$0 { player.previewFailure = nil } })) {
+            } message: { Text(player.previewFailure?.message ?? "") }
+        } else {
+            Color.clear.frame(width: 20, height: 1)
         }
     }
 }

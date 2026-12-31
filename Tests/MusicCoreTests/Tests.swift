@@ -277,15 +277,24 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // A scale the model has no wording for says nothing.
     #expect(index.place(of: "20", on: .epic) == nil)
     #expect(index.comparison(of: "12", with: "10") == "Same vibe" && index.comparison(of: "none", with: "10") == nil)
-    // The closest vibes move to the front; among equals the closest tempo still leads.
+    // Those that sound most alike move to the front, whatever their tempo, and one that hasn't been heard goes in between.
     let mixes = MixMatch.find(for: track("10", bpm: 100, key: "8A"), in: [
         track("20", bpm: 100, key: "8A"), track("none", bpm: 101, key: "8A"), track("12", bpm: 102, key: "8A"), track("09", bpm: 103, key: "8A"),
     ], preferTags: true, includeHalfAndDouble: false)
     #expect(mixes.map(\.id) == ["20", "none", "12", "09"])
-    #expect(index.closestFirst(mixes, to: "10", genres: [:]).map(\.id) == ["12", "09", "none", "20"])
-    // A genre can outweigh a vibe.
-    let genres = ["none": GenreMatch(closeness: .same, genres: ["house"], source: .tag), "12": GenreMatch(closeness: .distant, genres: ["folk"], source: .tag)]
-    #expect(index.closestFirst(mixes, to: "10", genres: genres).map(\.id) == ["none", "09", "12", "20"])
+    #expect(index.closestFirst(mixes, to: "10", genres: [:]).map(\.id) == ["09", "12", "none", "20"])
+    // A song in a distant genre goes after one that sounds nearly as much alike. Among equals the closest tempo leads.
+    // Tempo and key decide what mixes, not what is best: a like song in the relative key, 3% faster, beats an unlike one in the same key and tempo.
+    let song = track("20", bpm: 100, key: "8A"), like = track("19", bpm: 103, key: "8B"), unlike = track("05", bpm: 100, key: "8A")
+    let both = MixMatch.find(for: song, in: [like, unlike], preferTags: true, includeHalfAndDouble: false)
+    #expect(both.map(\.id) == ["05", "19"] && index.closestFirst(both, to: "20", genres: [:]).map(\.id) == ["19", "05"])
+    let library = [like, unlike].map { song in var song = song; (song.duration, song.artist) = (200, song.path); return song }
+    let next = VibeMix(own: [song], library: library, vibes: index, songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false).next
+    #expect(next.map(\.id) == ["19", "05"])
+    let near = MixMatch.find(for: track("20", bpm: 100, key: "8A"), in: [track("19", bpm: 100, key: "8A"), track("18", bpm: 102, key: "8A")], preferTags: true, includeHalfAndDouble: false)
+    let genres = ["18": GenreMatch(closeness: .same, genres: ["house"], source: .tag), "19": GenreMatch(closeness: .distant, genres: ["folk"], source: .tag)]
+    #expect(index.closestFirst(near, to: "20", genres: [:]).map(\.id) == ["19", "18"] && index.closestFirst(near, to: "20", genres: genres).map(\.id) == ["18", "19"])
+    #expect(index.closestFirst(mixes, to: "none", genres: [:]).map(\.id) == mixes.map(\.id))
     #expect(index.summary(of: "00", genre: "Trip Hop") == "Bright, calm trip hop")
     #expect(index.summary(of: "00", genre: nil) == "Bright, calm" && index.summary(of: "none", genre: "Trip Hop") == nil)
     #expect(index.summary(of: "10", genre: "Electronic;Pop") == "Electronic music without a strong vibe")
@@ -719,6 +728,60 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let stopped = Task { try await AudioDecoder.decodeMono(url: url, sampleRate: 22050, maxSeconds: 900) }
     stopped.cancel()
     await #expect(throws: (any Error).self) { try await stopped.value }
+}
+
+/// The first song is only in the left channel and the second only in the right, so that both can be found in the mix.
+@Test func transitions() async throws {
+    let rate = 44100.0
+    func file(bpm: Double, seconds: Double, silence: Double, channel: Int) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * rate))!
+        buffer.frameLength = buffer.frameCapacity
+        for c in 0..<2 { for i in 0..<Int(buffer.frameLength) { buffer.floatChannelData![c][i] = 0 } }
+        for i in Int(silence * rate)..<Int(buffer.frameLength) {
+            // A louder first beat in each bar.
+            let t = Double(i) / rate - silence, beat = t * bpm / 60, since = (beat - beat.rounded(.down)) * 60 / bpm
+            let loud = Int(beat) % 4 == 0 ? 0.8 : 0.4
+            buffer.floatChannelData![channel][i] = Float(loud * sin(2 * .pi * 900 * since) * exp(-since * 60))
+        }
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        return url
+    }
+    let out = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+    let a = try file(bpm: 124, seconds: 90, silence: 0, channel: 0), b = try file(bpm: 129, seconds: 80, silence: 3.3, channel: 1)
+    defer { for url in [a, b, out] { try? FileManager.default.removeItem(at: url) } }
+    // The second song's BPM is known a little wrongly.
+    let transition = try await Transition.find(from: a, to: b, bpm: 124, speed: 124 / 129.6)
+    #expect(abs(transition.speed / (124 / 129.0) - 1) < 0.002 && transition.fit > 0.5)
+    #expect(abs(transition.overlap - 32 * 60 / 124) < 0.1 && transition.entry >= 3)
+    try await TransitionMixer.write(transition, to: out)
+
+    let mixed = try AVAudioFile(forReading: out)
+    let buffer = AVAudioPCMBuffer(pcmFormat: mixed.processingFormat, frameCapacity: AVAudioFrameCount(mixed.length))!
+    try mixed.read(into: buffer)
+    #expect(abs(Double(mixed.length) / rate - transition.duration) < 0.1)
+    /// When each click starts, and how loud it is.
+    func clicks(_ channel: Int, _ range: ClosedRange<Double>) -> [(time: Double, level: Float)] {
+        let samples = buffer.floatChannelData![channel], step = Int(60 / 124 * rate * 0.6)
+        var found: [(Double, Float)] = [], i = Int(range.lowerBound * rate)
+        while i < min(Int(range.upperBound * rate), Int(buffer.frameLength)) - step {
+            guard abs(samples[i]) > 0.02 else { i += 1; continue }
+            found.append((Double(i) / rate, (i..<i + 2000).map { abs(samples[$0]) }.max()!))
+            i += step
+        }
+        return found
+    }
+    let middle = transition.lead + 3...transition.lead + transition.overlap - 3
+    let first = clicks(0, middle), second = clicks(1, middle)
+    #expect(first.count > 15)
+    for click in first.dropFirst().dropLast() {
+        let nearest = second.min { abs($0.time - click.time) < abs($1.time - click.time) }!
+        #expect(abs(nearest.time - click.time) < 0.02)
+    }
+    // Only the first song is heard before they mix, and only the second after.
+    #expect(clicks(1, 0...transition.lead - 0.1).isEmpty && clicks(0, transition.lead + transition.overlap + 0.1...transition.duration).isEmpty)
+    #expect(clicks(0, 0...transition.lead).count > 15)
 }
 
 @Test func checksInOneGo() async throws {

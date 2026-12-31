@@ -59,6 +59,8 @@ public struct VibeMix: Sendable {
     private static let spare = 3
     /// How many unfinished ways across a gap are followed at once.
     private static let width = 60
+    /// What another song by the same artist costs, in the terms of `VibeIndex.distance`.
+    static let sameArtist = 0.5
     /// How many songs to suggest before the first one, and after the last.
     private static let edgeCount = 10
     /// How many of those are in each key that mixes, if there are enough songs that sound close to it.
@@ -215,12 +217,12 @@ public struct VibeMix: Sendable {
         /// How far songs are from one, by vibe and genre.
         func distance(from track: Track) -> (Int) -> Double {
             let likeness = vibes.likeness(to: track.id), own = genres.genres(of: track).names
-            var costs: [Int: Double] = [:]
+            var known: [Int: GenreCloseness?] = [:]
             return { [self] song in
                 let list = labels(song).genres
-                let genre = costs[list] ?? Self.genreCost(GenreMap.closeness(own, genreLists[list]))
-                costs[list] = genre
-                return genre + Self.vibeCost(likeness?(songs[song].track.id))
+                let genre = known[list] ?? GenreMap.closeness(own, genreLists[list])
+                known[list] = .some(genre)
+                return VibeIndex.distance(likeness: likeness?(songs[song].track.id), genre: genre)
             }
         }
 
@@ -299,8 +301,8 @@ public struct VibeMix: Sendable {
                                 let labels = labels(song)
                                 if used.contains(labels.name) || way.names.contains(labels.name) { continue }
                                 // Halfway across, a song should sound as much like the one as the other.
-                                next.append((i, song, way.cost + Self.cost(relation, change: ends.start.bpm / way.end.bpm - 1) + abs(log(ends.end.bpm / ideal))
-                                    + about.from * (1 - place) + about.to * place + (way.artists.contains(labels.artist) ? 0.1 : 0)))
+                                next.append((i, song, way.cost + Self.cost(relation, change: ends.start.bpm / way.end.bpm - 1) + Self.offCourse(ends.end.bpm, from: ideal)
+                                    + about.from * (1 - place) + about.to * place + (way.artists.contains(labels.artist) ? VibeMix.sameArtist : 0)))
                             }
                         }
                     }
@@ -336,7 +338,7 @@ public struct VibeMix: Sendable {
                 for song in choice {
                     guard let onward = match(songs[song].track, after), !used.contains(labels(song).name) else { continue }
                     found.append((song, Self.cost(relation, change: songs[song].ends.start.bpm / end.bpm - 1) + Self.cost(onward.relation, change: onward.tempoChange)
-                        + distances.from(song) * (1 - place) + distances.to(song) * place + (artists.contains(labels(song).artist) ? 0.1 : 0)))
+                        + distances.from(song) * (1 - place) + distances.to(song) * place + (artists.contains(labels(song).artist) ? VibeMix.sameArtist : 0)))
                 }
             }
             return found.sorted { ($0.cost, $0.song) < ($1.cost, $1.song) }.map { songs[$0.song].track }
@@ -365,7 +367,7 @@ public struct VibeMix: Sendable {
         private func ranked(_ neighbors: [Neighbor], like track: Track, avoiding used: Set<Int>) -> [(neighbor: Neighbor, isClose: Bool)] {
             let distance = distance(from: track)
             // No further than one that nothing is known about.
-            let limit = Self.genreCost(nil) + Self.vibeCost(nil) + 1e-9
+            let limit = VibeIndex.distance(likeness: nil, genre: nil) + 1e-9
             return neighbors.filter { !used.contains(labels($0.song).name) }.map { one in
                 let away = distance(one.song)
                 return (Neighbor(song: one.song, relation: one.relation, cost: one.cost + away), away <= limit)
@@ -401,8 +403,16 @@ public struct VibeMix: Sendable {
             }
         }
 
+        /// Songs either mix or don't, by tempo and key; which of those is best is up to vibe and genre. So this is too little to
+        /// matter, other than between songs that are equally close, such as when none have been heard.
         static func cost(_ relation: KeyRelation, change: Double) -> Double {
-            abs(change) + (relation == .same ? 0 : relation == .relative ? 0.02 : 0.03)
+            (abs(change) + (relation == .same ? 0 : relation == .relative ? 0.02 : 0.03)) / 1000
+        }
+
+        /// The same for the tempo a set or a gap should have reached, which any song that could be mixed with it is near enough to.
+        static func offCourse(_ bpm: Double, from ideal: Double) -> Double {
+            let off = abs(log(bpm / ideal))
+            return off / 1000 + 5 * max(0, off - MixMatch.tempoRange)
         }
 
         /// Songs that can be mixed in after one that ends like this.
@@ -420,19 +430,6 @@ public struct VibeMix: Sendable {
                     return low
                 }
                 return (relation, all[first { $0 >= slowest }..<first { $0 > fastest }])
-            }
-        }
-
-        /// In the same terms as tempo, where 0.01 is a 1% change. A song that hasn't been heard is in between.
-        private static func vibeCost(_ likeness: Float?) -> Double { 0.12 * (1 - Double(likeness ?? 0)) / 2 }
-
-        private static func genreCost(_ closeness: GenreCloseness?) -> Double {
-            switch closeness {
-            case .same: 0
-            case .close: 0.015
-            case .related: 0.035
-            case nil: 0.05
-            case .distant: 0.08
             }
         }
     }

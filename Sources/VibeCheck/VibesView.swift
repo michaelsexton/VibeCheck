@@ -40,7 +40,7 @@ struct VibeDetail: View {
                 List(selection: $selection) {
                     Section("Example songs") {
                         ForEach(examples) { track in
-                            row(track, "minus.circle", "Remove from this vibe") { library.remove([track.id], from: vibe.id) }
+                            row(track, after: before(track, in: examples), "minus.circle", "Remove from this vibe") { library.remove([track.id], from: vibe.id) }
                         }
                         .onMove { library.moveExamples(examples.map(\.id), from: $0, to: $1, in: vibe.id) }
                     }
@@ -138,7 +138,7 @@ struct VibeDetail: View {
             }
             if let first = mix.first {
                 caption("Before \(place(first, at: first.opening))", mix.previous.isEmpty ? "Nothing in your library leads into this" : nil)
-                ForEach(mix.previous) { mixedRow($0, beside: first) }
+                ForEach(mix.previous) { mixedRow($0, beside: first, isBefore: true) }
             }
             // Those that already mix need nothing.
             ForEach(mix.gaps.filter { $0.steps?.isEmpty != true }) { gap in
@@ -186,11 +186,12 @@ struct VibeDetail: View {
     }
 
     /// `neighbor` is the song it is compared with.
-    private func mixedRow(_ step: VibeMix.Step, beside neighbor: Track) -> some View {
+    private func mixedRow(_ step: VibeMix.Step, beside neighbor: Track, isBefore: Bool = false) -> some View {
         HStack(spacing: 12) {
             SongRow(track: step.track, preferTags: library.preferTags, playing: player.track?.id == step.id && player.isPlaying,
                     note: step.match.relation.label, starts: edges(step), vibe: library.vibes.comparison(of: step.id, with: neighbor.id),
                     genre: step.genre, tempo: step.match.tempoLabel, play: { player.toggle(step.track, in: songs) })
+            TransitionButton(from: isBefore ? step.track : neighbor, to: isBefore ? neighbor : step.track, preferTags: library.preferTags, player: player)
             Button { swap(step.id) } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(isPicking || unswappable.contains(step.id))
                 .help(unswappable.contains(step.id) ? "No other song in your library fits here" : "Swap this song for the next best one that fits here")
@@ -207,12 +208,20 @@ struct VibeDetail: View {
         return vibe.examples.compactMap(library.track) + matches
     }
 
-    private func row(_ track: Track, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+    /// What leads into an example: the last song that VibeMix put before it, or the example before it. Nil if that doesn't mix.
+    private func before(_ track: Track, in examples: [Track]) -> Track? {
+        if isMix, let steps = mix?.gaps.first(where: { $0.to.id == track.id })?.steps, let last = steps.last { return last.track }
+        guard let place = examples.firstIndex(of: track), place > 0 else { return nil }
+        return Transition.match(from: examples[place - 1], to: track, preferTags: library.preferTags) == nil ? nil : examples[place - 1]
+    }
+
+    private func row(_ track: Track, after previous: Track? = nil, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             SongListRow(track: track, showArtist: true, preferTags: library.preferTags,
                         playing: player.track?.id == track.id && player.isPlaying) {
                 player.toggle(track, in: songs)
             }
+            TransitionButton(from: previous, to: track, preferTags: library.preferTags, player: player)
             Button(action: action) { Image(systemName: symbol).font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help(label).accessibilityLabel("\(label): \(track.title)")
         }

@@ -24,7 +24,28 @@ final class Player {
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var failure: NSKeyValueObservation?
 
+    /// One song being played into another, apart from the song that was playing, which is paused.
+    struct Preview {
+        let from: Track, to: Track
+        /// Nil while it's being worked out.
+        var transition: Transition?
+        var position = 0.0
+        func isOf(_ from: Track, _ to: Track) -> Bool { self.from.id == from.id && self.to.id == to.id }
+    }
+    private(set) var preview: Preview?
+    /// Why the last preview couldn't be played.
+    var previewFailure: (from: Track.ID, to: Track.ID, message: String)?
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private let previewer = AVPlayer()
+
     init() {
+        previewer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self, let transition = self.preview?.transition else { return }
+                self.preview?.position = time.seconds
+                if time.seconds >= transition.duration - 0.1 { self.stopPreview() }
+            }
+        }
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.advanced(to: time.seconds) }
         }
@@ -46,6 +67,35 @@ final class Player {
         heard += step
     }
 
+    /// Plays the end of one song into the start of another. It doesn't count as a play of either.
+    func preview(from: Track, to: Track, preferTags: Bool) {
+        stopPreview()
+        if isPlaying { toggle() }
+        preview = Preview(from: from, to: to)
+        previewFailure = nil
+        previewTask = Task {
+            do {
+                guard let transition = try await Transition.find(from: from, to: to, preferTags: preferTags) else { throw AnalysisError.decodeFailed("these songs don’t mix") }
+                let item = try await TransitionMixer.item(for: transition)
+                guard !Task.isCancelled else { return }
+                preview?.transition = transition
+                previewer.replaceCurrentItem(with: item)
+                previewer.play()
+            } catch {
+                guard !Task.isCancelled else { return }
+                preview = nil
+                previewFailure = (from.id, to.id, error.localizedDescription)
+            }
+        }
+    }
+
+    func stopPreview() {
+        previewTask?.cancel()
+        previewer.replaceCurrentItem(with: nil)
+        // Views watch this, so it's left alone if there's nothing to stop.
+        if preview != nil { preview = nil }
+    }
+
     /// Plays one song, then stops. Next and previous go to its neighbors in `songs`.
     func play(_ track: Track, in songs: [Track]) {
         albumID = nil
@@ -57,6 +107,7 @@ final class Player {
 
     /// Plays or pauses a song from a list.
     func toggle(_ track: Track, in songs: [Track]) {
+        stopPreview()
         self.track?.id == track.id ? toggle() : play(track, in: songs)
     }
 
@@ -90,6 +141,7 @@ final class Player {
     }
 
     private func start(_ track: Track) {
+        stopPreview()
         self.track = track
         position = 0
         heard = 0
@@ -127,6 +179,8 @@ final class Player {
     }
 
     func toggle() {
+        // The space bar and the media keys stop what is heard.
+        if preview != nil { return stopPreview() }
         guard track != nil else { return }
         isPlaying ? player.pause() : player.play()
         isPlaying.toggle()

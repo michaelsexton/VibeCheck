@@ -43,7 +43,7 @@ protocol FourierTransform: AnyObject {
     func autocorrelation(of signal: [Float]) -> [Float]
 }
 
-/// Turns audio files into samples. Both functions stop early when their task is cancelled.
+/// Turns audio files into samples. The decoding functions stop early when their task is cancelled.
 protocol AudioDecoding {
     /// Decodes up to `maxSeconds` from the middle of the file to mono floats.
     /// The middle avoids sparse intros and fade-outs.
@@ -51,6 +51,8 @@ protocol AudioDecoding {
     /// Decodes `count` mono excerpts spread through the file, or the whole file if it's shorter than one.
     /// `margin` is how much of it to leave out at either end, from 0 to 0.5. Mono is the average of the channels.
     static func decodeExcerpts(url: URL, sampleRate: Double, count: Int, seconds: Double, margin: Double) async throws -> [[Float]]
+    /// Decodes the first or last `seconds` to mono, with where they start in the file.
+    static func decodeEdge(url: URL, sampleRate: Double, seconds: Double, atEnd: Bool) async throws -> (start: Double, samples: [Float])
     /// How long the file says it is, and how much of it can be decoded from the start, in seconds.
     static func playableSeconds(in url: URL) throws -> (declared: Double, playable: Double)
     /// Whether an error from the system's decoder means that the file is probably damaged.
@@ -66,6 +68,12 @@ extension AudioDecoding {
     static func excerptStart(_ i: Int, of count: Int, seconds: Double, margin: Double, duration: Double) -> Double {
         (duration - seconds) * (margin + (1 - 2 * margin) * Double(i) / Double(max(1, count - 1)))
     }
+}
+
+/// Plays one song into another.
+protocol TransitionMixing {
+    /// Writes it to a file, as it would sound.
+    @MainActor static func write(_ transition: Transition, to url: URL) async throws
 }
 
 /// Reads what an audio file says about itself. FLAC tags are read by `FLACComments` instead.
