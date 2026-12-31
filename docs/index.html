@@ -79,6 +79,11 @@ nav .logo{display:flex;align-items:center;gap:8px;margin-right:auto;font:800 21p
 .steps small{font:500 clamp(13px,1.3vw,15px)/1.5 system-ui,sans-serif}
 .steps .mine{background:var(--plum);color:#fff}
 
+/* Preview */
+.preview{background:var(--lilac)}
+#wave{display:block;width:100%;height:auto}
+#wave text{font:700 19px var(--round);fill:var(--plum)}
+
 /* Sets */
 .sets{background:var(--pink)}
 .shapes{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
@@ -108,7 +113,7 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
   nav a:not(.logo):not(.keep){display:none}
   .mascot{max-width:330px}
   .steps{height:250px}
-  .songs{order:1}
+  .songs,.preview .in>:first-child{order:1}
 }
 @media(prefers-reduced-motion:reduce){.head{animation:none;transform:rotate(-9deg)}.set i{transition:none}html{scroll-behavior:auto}}
 </style>
@@ -121,6 +126,7 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
     <a href="#keys">Keys</a>
     <a href="#vibes">Vibes</a>
     <a href="#vibemix">VibeMix</a>
+    <a href="#preview">Preview</a>
     <a href="#sets">Sets</a>
     <a href="#health">Health</a>
     <a class="keep" href="https://github.com/michaelsexton/VibeCheck">GitHub</a>
@@ -171,7 +177,7 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
   <svg id="wheel" viewBox="-250 -250 500 500" role="group" aria-label="Camelot wheel: choose a key to see which keys mix with it"></svg>
   <div>
     <h2>See what mixes well with any song</h2>
-    <p>Each song's page lists the ones to play after it: close in tempo, within 6%, and in a key that fits. Choose a key on the wheel to see which ones do.</p>
+    <p>Each song's page lists the ones to play after it. They have to be within 6% of its tempo and in a key that fits, and the closest in vibe and genre come first. Choose a key on the wheel to see which ones fit.</p>
     <ul class="matches" id="matches" aria-live="polite"></ul>
   </div>
 </div></section>
@@ -190,10 +196,22 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
 
 <section class="band mix" id="vibemix"><div class="in">
   <h2>Get from one song to another with VibeMix</h2>
-  <p>Put your example songs in order, and VibeMix fills the gaps with songs from your library, each close in tempo and key to the last. It also suggests what to play before the first and after the last.</p>
+  <p>Put your example songs in order, and VibeMix fills the gaps with songs from your library, each within reach of the last in tempo and key, and as close as possible in vibe and genre. It also suggests what to play before the first and after the last.</p>
   <p>Add the ones you like, then export your songs as an M3U playlist, or as a zip with the music files to take to another computer.</p>
   <div class="steps" id="steps"></div>
   <p class="small">An example route from 90 BPM in B major to 110 BPM in A minor. The dark bars are your songs; the five between are VibeMix's.</p>
+</div></section>
+
+<section class="band preview" id="preview"><div class="in two">
+  <div>
+    <svg id="wave" viewBox="0 0 560 330" role="img" aria-label="The first song fades out while the second fades in, with their beats lined up"></svg>
+    <p class="small">An example, not real songs. The dashed lines mark where both are playing.</p>
+  </div>
+  <div>
+    <h2>Hear the mix before you commit to it</h2>
+    <p>Click the headphones beside a song to hear the end of one song play into the start of the next. VibeCheck matches the tempo without changing the pitch, and lines up the beats.</p>
+    <p>If either song has no clear beat there, it tells you. Your files stay as they are.</p>
+  </div>
 </div></section>
 
 <section class="band sets" id="sets"><div class="in two">
@@ -288,6 +306,16 @@ open build/VibeCheck.app</code></pre>
 
   $('steps').innerHTML = [[90,'1B'],[93,'12B'],[96,'11B'],[100,'10B'],[103,'9B'],[106,'8B'],[110,'8A']]
     .map(([bpm, key], i, all) => `<div class="${i % (all.length - 1) ? '' : 'mine'}" style="height:${40 + (bpm - 90) * 3}%">${bpm}<small>${key}</small></div>`).join('');
+
+  // Two songs as bars, four to a beat, with the louder ones on the beat. Both are heard from bar 20 to 44.
+  const bars = (from, to, middle, color, loud) => Array.from({ length: to - from }, (_, i) => {
+    const n = from + i, h = Math.max(4, 104 * loud((n - 20) / 24) * (n % 4 ? .38 + .14 * Math.sin(n * 2.3) : 1));
+    return `<rect x="${n * 8.75 + 1.5}" y="${middle - h / 2}" width="5.75" height="${h}" rx="2.8" fill="${color}"/>`;
+  }).join('');
+  const clamp = v => Math.min(1, Math.max(0, v));
+  $('wave').innerHTML = `<path d="M175 34V318M385 34V318" stroke="var(--plum)" stroke-opacity=".5" stroke-width="2" stroke-dasharray="5 6"/>
+    <text x="1" y="22">First song</text><text x="559" y="22" text-anchor="end">Second song</text>`
+    + bars(0, 44, 100, 'var(--plum)', at => Math.cos(clamp(at) * Math.PI / 2)) + bars(20, 64, 246, 'var(--hot)', at => Math.sin(clamp(at) * Math.PI / 2));
 
   // The same shapes as the app (SetDraft.swift), from a song at 0.4. Lengths are in minutes, and songs land a little off the shape.
   const from = .4, high = .95, low = .05, top = .65;
