@@ -3,44 +3,50 @@ import Foundation
 /// A playlist in the XML that rekordbox imports, which unlike other playlists can say where the beats are.
 public struct RekordboxExport: Sendable {
     public let xml: Data
+    /// Each song once.
+    public let songs: [Track]
     /// Songs whose tempo drifts, and so have a beatgrid.
     public let drifting: [Track]
     /// The name of the extra playlist of those, if there are any.
     public let driftingName: String?
+    /// How many songs have mix points, as memory cues. Nil if they weren't asked for.
+    public let cued: Int?
     /// Songs whose files couldn't be read to find out.
     public let unread: [Track]
 
-    public init(_ playlist: Playlist, preferTags: Bool) async throws {
-        var grids: [Track.ID: BeatGrid] = [:], unread: Set<Track.ID> = []
+    public init(_ playlist: Playlist, addsCues: Bool = false, preferTags: Bool) async throws {
+        var grids: [Track.ID: BeatGrid] = [:], cues: [Track.ID: MixPoints] = [:], unread: Set<Track.ID> = []
         // Each song takes a second or two and a lot of memory.
-        try await withThrowingTaskGroup(of: (Track.ID, Result<BeatGrid?, any Error>).self) { group in
+        try await withThrowingTaskGroup(of: (Track.ID, Result<(BeatGrid?, MixPoints?), any Error>).self) { group in
             var waiting = Array(Set(playlist.songs))[...]
             func next() {
                 guard let song = waiting.popFirst() else { return }
                 group.addTask {
-                    do { return (song.id, .success(try await Self.grid(song))) } catch is CancellationError { throw CancellationError() } catch { return (song.id, .failure(error)) }
+                    do { return (song.id, .success(try await (Self.grid(song), addsCues ? Self.cues(song) : nil))) } catch is CancellationError { throw CancellationError() } catch { return (song.id, .failure(error)) }
                 }
             }
             for _ in 0..<4 { next() }
             while let (id, result) = try await group.next() {
                 switch result {
-                case .success(let grid): grids[id] = grid
+                case .success(let (grid, points)): (grids[id], cues[id]) = (grid, points)
                 case .failure: unread.insert(id)
                 }
                 next()
             }
         }
-        self.init(playlist, grids: grids, unread: unread, preferTags: preferTags)
+        self.init(playlist, grids: grids, cues: addsCues ? cues : nil, unread: unread, preferTags: preferTags)
     }
 
-    init(_ playlist: Playlist, grids: [Track.ID: BeatGrid], unread: Set<Track.ID> = [], preferTags: Bool) {
+    init(_ playlist: Playlist, grids: [Track.ID: BeatGrid], cues: [Track.ID: MixPoints]? = nil, unread: Set<Track.ID> = [], preferTags: Bool) {
         // A song can be in the playlist more than once.
         var seen: Set<Track.ID> = []
         let songs = playlist.songs.filter { seen.insert($0.id).inserted }
         drifting = songs.filter { grids[$0.id] != nil }
         self.unread = songs.filter { unread.contains($0.id) }
+        self.songs = songs
+        cued = cues?.count
         driftingName = drifting.isEmpty ? nil : "\(playlist.name) (drifting tempo)"
-        xml = Self.write(playlist, songs, grids, driftingName, drifting, preferTags)
+        xml = Self.write(playlist, songs, grids, cues ?? [:], driftingName, drifting, preferTags)
     }
 
     /// In rekordbox's time. Nil where its own grid will do.
@@ -49,6 +55,11 @@ public struct RekordboxExport: Sendable {
               var grid = try await BeatGrid.find(in: song.url, bpm: bpm) else { return nil }
         for i in grid.bars.indices { grid.bars[i].start += offset }
         return grid
+    }
+
+    private static func cues(_ song: Track) async throws -> MixPoints? {
+        guard let offset = try offset(song.url), let points = try await MixPoints.find(for: song) else { return nil }
+        return MixPoints(mixIn: points.mixIn + offset, mixOut: points.mixOut + offset)
     }
 
     /// How much later things are in rekordbox than when decoded here, in seconds. It keeps the silence that encoding and
@@ -61,7 +72,7 @@ public struct RekordboxExport: Sendable {
         return Double(decoder + (mp3.encoder?.delay ?? mp3.notedDelay ?? 0) + header) / Double(mp3.first.sampleRate)
     }
 
-    private static func write(_ playlist: Playlist, _ songs: [Track], _ grids: [Track.ID: BeatGrid], _ driftingName: String?, _ drifting: [Track], _ preferTags: Bool) -> Data {
+    private static func write(_ playlist: Playlist, _ songs: [Track], _ grids: [Track.ID: BeatGrid], _ cues: [Track.ID: MixPoints], _ driftingName: String?, _ drifting: [Track], _ preferTags: Bool) -> Data {
         let ids = Dictionary(uniqueKeysWithValues: songs.enumerated().map { ($1.id, $0 + 1) })
         func element(_ name: String, _ attributes: [(String, String?)]) -> String {
             "<\(name)" + attributes.compactMap { key, value in value.map { " \(key)=\"\(escaped($0))\"" } }.joined()
@@ -83,9 +94,13 @@ public struct RekordboxExport: Sendable {
                 ("BitRate", song.format.map { String($0.kbps) }), ("SampleRate", song.format.map { String($0.sampleRate) }),
                 ("Location", location(song.path)), ("Tonality", song.key(preferTags: preferTags)?.value.short),
             ])
-            guard let grid else { text += "/>\n"; continue }
-            text += ">\n" + grid.bars.map { bar in
+            let points = cues[song.id].map { [("Mix in", $0.mixIn), ("Mix out", $0.mixOut)] } ?? []
+            if grid == nil, points.isEmpty { text += "/>\n"; continue }
+            text += ">\n" + (grid?.bars ?? []).map { bar in
                 "      <TEMPO Inizio=\"\(number(bar.start, 3))\" Bpm=\"\(number(bar.bpm, 2))\" Metro=\"4/4\" Battito=\"1\"/>\n"
+            }.joined() + points.map { name, start in
+                // A memory cue, which leaves the eight hot cues free.
+                "      <POSITION_MARK Name=\"\(name)\" Type=\"0\" Start=\"\(number(start, 3))\" Num=\"-1\"/>\n"
             }.joined() + "    </TRACK>\n"
         }
         text += "  </COLLECTION>\n  <PLAYLISTS>\n    <NODE Type=\"0\" Name=\"ROOT\" Count=\"\(driftingName == nil ? 1 : 2)\">\n" + list(playlist.name, playlist.songs)
