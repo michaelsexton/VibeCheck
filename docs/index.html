@@ -92,6 +92,8 @@ nav .logo{display:flex;align-items:center;gap:8px;margin-right:auto;font:800 21p
 .shapes button[aria-pressed=true]{background:var(--plum);color:#fff}
 .set{display:flex;align-items:flex-end;gap:clamp(3px,.6vw,8px);height:280px}
 .set i{border-radius:8px 8px 0 0;background:#fff9;transition:height .4s}
+.set.drawn{cursor:crosshair;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.set.drawing i{transition:none}
 .set .intro{background:var(--hot)}
 .set .mine{background:var(--plum)}
 
@@ -201,8 +203,9 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
 <section class="band mix" id="vibemix"><div class="in">
   <h2>Get from one song to another with VibeMix</h2>
   <p>Put your example songs in order, and VibeMix fills the gaps with songs from your library, each within reach of the last in tempo and key, and as close as possible in vibe and genre. It also suggests what to play before the first and after the last.</p>
+  <p>Want the mix to start at 90 BPM and finish at 125? Set either one, and VibeMix adds songs at that end to get you there.</p>
   <p>Add the ones you like, then export your songs as an M3U playlist, or as a zip with the music files to take to another computer.</p>
-  <p>Using rekordbox? Export an XML playlist with each song's tempo and key. Where a song's tempo drifts and its beat is clear enough to follow, it gets a beatgrid that follows along, bar by bar.</p>
+  <p>Using rekordbox? Export an XML playlist with each song's tempo and key. Where a song's tempo drifts and its beat is clear enough to follow, it gets a beatgrid that follows along, bar by bar. You can also add where to mix in and out as memory cues.</p>
   <div class="steps" id="steps"></div>
   <p class="small">An example route from 90 BPM in B major to 110 BPM in A minor. The dark bars are your songs; the five between are VibeMix's.</p>
 </div></section>
@@ -216,15 +219,18 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
     <h2>Hear the mix before you commit to it</h2>
     <p>Click the headphones beside a song to hear the end of one song play into the start of the next. VibeCheck matches the tempo without changing the pitch, and lines up the beats.</p>
     <p>If either song has no clear beat there, it tells you. Your files stay as they are.</p>
+    <p>Each song's page also flags where to mix in, as the beat starts, and where to mix out, as the sound changes near the end. They're a starting point for your own ears, and songs without a clear beat don't get them.</p>
   </div>
 </div></section>
 
 <section class="band sets" id="sets"><div class="in two">
   <div>
-    <h2>Build a whole set from one song</h2>
+    <h2>Build a whole set from the songs you pick</h2>
     <p>Pick a song, a length from 30 minutes to three hours, and a shape. VibeCheck puts your song where its intensity fits, or first if you prefer, and drafts the rest from your library. Each song mixes into the next.</p>
+    <p>Have several songs in mind? Pick up to eight, and it builds a set through them, in the order you listed them or wherever they fit best.</p>
     <p>It also picks a song to open with. The best ones start with a melody or vocals, and the beat comes in later.</p>
     <p>Not quite right? Swap the intro, or try other songs. Then save the set as a vibe to reorder, change and export it.</p>
+    <p>Use a ready-made shape, or draw one by dragging across the chart. Choose “Draw your own” to try it here.</p>
     <div class="shapes" id="shapes" role="group" aria-label="Shape of the set"></div>
   </div>
   <div>
@@ -332,6 +338,11 @@ open build/VibeCheck.app</code></pre>
     'Wind down to calm': { place: (.85 - own) / (.85 - low), at: at => .85 + (low - .85) * at },
     'Build, then ease off': { place: top * (own - .25) / (high - .25),
       at: at => at < top ? .25 + (high - .25) * at / top : high + (.25 - high) * (at - top) / (1 - top) },
+    // Thirteen points, as in the app. Dragging across the chart moves them.
+    'Draw your own': { points: [.2, .35, .6, .8, .9, .7, .5, .35, .45, .65, .85, .95, .6], at(at) {
+      const i = Math.min(11, Math.floor(at * 12)), part = at * 12 - i;
+      return this.points[i] * (1 - part) + this.points[i + 1] * part;
+    } },
   };
   const lengths = [4.6, 3.4, 5.2, 4, 3.6, 6, 4.4, 3.8, 5, 4.2, 3.2, 4.8, 3.9, 4.1];
   const off = [0, .03, -.02, .04, 0, -.03, .02, -.04, .01, .03, -.02, .02, -.03, .01];
@@ -340,7 +351,7 @@ open build/VibeCheck.app</code></pre>
   $('shapes').innerHTML = Object.keys(shapes).map(name => `<button type="button">${name}</button>`).join('');
   const draw = name => {
     const shape = shapes[name], starts = lengths.map((_, i) => lengths.slice(0, i).reduce((a, b) => a + b, 0) / total);
-    const away = i => Math.abs(starts[i] - shape.place);
+    const away = i => Math.abs(shape.points ? shape.at(starts[i]) - own : starts[i] - shape.place);
     // The intro always comes before it.
     const mine = starts.reduce((best, _, i) => i > 1 && away(i) < away(best) ? i : best, 1);
     starts.forEach((at, i) => {
@@ -348,10 +359,31 @@ open build/VibeCheck.app</code></pre>
       bar.className = i === mine ? 'mine' : i ? '' : 'intro';
       bar.style.height = Math.max(3, (i === mine ? own : shape.at(at) + off[i]) * 100) + '%';
     });
+    $('set').classList.toggle('drawn', !!shape.points);
     $('set').setAttribute('aria-label', `Intensity of each song in an example set: ${name.toLowerCase()}. Your song is number ${mine + 1} of ${lengths.length}, after an intro.`);
     for (const b of $('shapes').children) b.setAttribute('aria-pressed', b.textContent === name);
   };
   $('shapes').onclick = e => { const b = e.target.closest('button'); if (b) draw(b.textContent); };
+  let last = null;
+  const drag = e => {
+    const box = $('set').getBoundingClientRect(), points = shapes['Draw your own'].points;
+    const at = Math.round(clamp((e.clientX - box.left) / box.width) * 12), height = clamp(1 - (e.clientY - box.top) / box.height);
+    // A quick drag passes over some.
+    const from = last ?? at, start = points[from];
+    for (let i = Math.min(from, at); i <= Math.max(from, at); i++)
+      if (i !== from || at === from) points[i] = at === from ? height : start + (height - start) * Math.abs(i - from) / Math.abs(at - from);
+    last = at;
+    draw('Draw your own');
+  };
+  const stop = () => { last = null; $('set').classList.remove('drawing'); };
+  $('set').onpointerdown = e => {
+    if (e.button || !$('set').classList.contains('drawn')) return;
+    $('set').setPointerCapture(e.pointerId);
+    $('set').classList.add('drawing');
+    drag(e);
+  };
+  $('set').onpointermove = e => { if (last !== null) drag(e); };
+  $('set').onpointerup = $('set').onpointercancel = stop;
   draw('Build to intense');
 }
 </script>
