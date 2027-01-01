@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where to mix a song in and out, each at the start of a bar, in seconds.
-public struct MixPoints: Codable, Equatable, Sendable {
+public struct MixPoints: Codable, Hashable, Sendable {
     /// Where its beat starts, to be lined up with the song before.
     public var mixIn: Double
     /// Where to bring in the next song: where the sound changes most while there's still time for a mix.
@@ -9,25 +9,30 @@ public struct MixPoints: Codable, Equatable, Sendable {
 
     public init(mixIn: Double, mixOut: Double) { (self.mixIn, self.mixOut) = (mixIn, mixOut) }
 
-    /// Bump when the algorithm changes so stored results are found again.
-    public static let version = 1
+    /// Bump when the algorithm changes, or what is stored, so that it's found again.
+    public static let version = 2
     private static let rate = AudioAnalyzer.sampleRate
     /// How many bars there should be from there to the end, and how many is best.
     private static let left = 6...20, best = 8
 
-    /// Nil if the song's BPM isn't known or its beat isn't clear enough to follow.
+    /// The user's own, or else what is found. Nil if the song's BPM isn't known or its beat isn't clear enough to follow.
     public static func find(for song: Track) async throws -> MixPoints? {
-        guard let bpm = song.correctedBPM ?? song.detectedBPM ?? song.taggedBPM else { return nil }
-        return try await find(in: song.url, bpm: bpm, heard: song.intro?.beat)
+        if let own = song.adjustedMix { return own }
+        return try await MixGuide.find(for: song).points
     }
 
     /// `heard` is when the beat comes in to go by what `IntroFinder` heard, which can be earlier than where it's as strong as usual.
     public static func find(in url: URL, bpm: Double, heard: Double? = nil) async throws -> MixPoints? {
+        try await guide(in: url, bpm: bpm, heard: heard).points
+    }
+
+    static func guide(in url: URL, bpm: Double, heard: Double?) async throws -> MixGuide {
         let decoded = try await AudioDecoder.decodeEdge(url: url, sampleRate: rate, seconds: SectionFinder.longest, atEnd: false)
         try Task.checkCancellation()
-        guard let samples = AudioAnalyzer.leveled(decoded.samples), samples.count > Int(60 * rate), let beats = Beats(samples, bpm: bpm), beats.clarity >= BeatGrid.clarity else { return nil }
+        guard let samples = AudioAnalyzer.leveled(decoded.samples), samples.count > Int(60 * rate), let beats = Beats(samples, bpm: bpm), beats.clarity >= BeatGrid.clarity else { return MixGuide() }
         try Task.checkCancellation()
-        return beats.grid(samples).flatMap { find(Bar.all(in: samples, $0.bars.map(\.start)), heard: heard) }
+        guard let grid = beats.grid(samples) else { return MixGuide() }
+        return MixGuide(points: find(Bar.all(in: samples, grid.bars.map { ($0.start * 1000).rounded() / 1000 }), heard: heard), beats: grid.beats)
     }
 
     static func find(_ bars: [Bar], heard: Double? = nil) -> MixPoints? {
@@ -87,4 +92,51 @@ public struct MixPoints: Codable, Equatable, Sendable {
             }
         }
     }
+}
+
+/// What mix points are set by: those that were found, and where the beats are.
+public struct MixGuide: Codable, Equatable, Sendable {
+    public enum Point: Sendable { case mixIn, mixOut }
+
+    public var points: MixPoints?
+    /// In seconds. Empty if the beat isn't clear enough to follow.
+    public var beats: [Double]
+    /// How long there has to be between the two, and from the last to the end, in seconds.
+    static let room = 8.0
+
+    public init(points: MixPoints? = nil, beats: [Double] = []) { (self.points, self.beats) = (points, beats) }
+
+    public static func find(for song: Track) async throws -> MixGuide {
+        guard let bpm = song.correctedBPM ?? song.detectedBPM ?? song.taggedBPM else { return MixGuide() }
+        return try await MixPoints.guide(in: song.url, bpm: bpm, heard: song.intro?.beat)
+    }
+
+    /// Somewhere to start from for a song without any. Nil if it's too short to have them.
+    public static func initial(duration: Double) -> MixPoints? {
+        duration >= 60 ? MixPoints(mixIn: 0, mixOut: duration - 30) : nil
+    }
+
+    /// With one of them moved to the beat nearest to a time, or right there if the song has no beat around it.
+    public func moving(_ point: Point, of points: MixPoints, to time: Double, duration: Double) -> MixPoints {
+        let lowest = point == .mixIn ? 0 : points.mixIn + Self.room, highest = point == .mixIn ? points.mixOut - Self.room : duration - Self.room
+        guard lowest <= highest else { return points }
+        let wanted = min(highest, max(lowest, time))
+        let nearest = beats.lazy.filter { (lowest...highest).contains($0) }.min { abs($0 - wanted) < abs($1 - wanted) }
+        let place = nearest.flatMap { abs($0 - wanted) <= beat ? $0 : nil } ?? wanted
+        var result = points
+        if point == .mixIn { result.mixIn = place } else { result.mixOut = place }
+        return result
+    }
+
+    /// With one of them moved by a number of beats, which are `length` long where the song's own aren't known.
+    public func moving(_ point: Point, of points: MixPoints, by count: Int, length: Double, duration: Double) -> MixPoints {
+        let now = point == .mixIn ? points.mixIn : points.mixOut
+        guard let at = beats.indices.min(by: { abs(beats[$0] - now) < abs(beats[$1] - now) }), abs(beats[at] - now) < beat / 2, beats.indices.contains(at + count) else {
+            return moving(point, of: points, to: now + Double(count) * length, duration: duration)
+        }
+        return moving(point, of: points, to: beats[at + count], duration: duration)
+    }
+
+    /// How long a beat is on average.
+    private var beat: Double { beats.count > 1 ? (beats[beats.count - 1] - beats[0]) / Double(beats.count - 1) : 0 }
 }

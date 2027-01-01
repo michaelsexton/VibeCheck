@@ -11,20 +11,28 @@ struct SongMap: View {
     let instruments: String?
     @State private var found: SongSections?
     @State private var failure: String?
-    @State private var points: MixPoints?
+    /// Where its beats are, and the mix points that were found. Nil until then.
+    @State private var guide: MixGuide?
 
     var body: some View {
         let sections = found?.counted(like: track.bpm(preferTags: preferTags)?.value)
+        let points = track.adjustedMix ?? guide?.points
         VStack(alignment: .leading, spacing: 8) {
-            Text([vibe, sections.map(summary) ?? failure ?? "Listening for changes…", points.map { "Mix in from \(time($0.mixIn)) and out from \(time($0.mixOut))." }, instruments].compactMap { $0 }.joined(separator: " "))
+            Text([vibe, sections.map(summary) ?? failure ?? "Listening for changes…", points.map { "\(track.adjustedMix == nil ? "Mix" : "You mix") in from \(time($0.mixIn)) and out from \(time($0.mixOut))." }, instruments].compactMap { $0 }.joined(separator: " "))
                 .foregroundStyle(.secondary).textSelection(.enabled)
                 .help("The vibe is compared with the rest of your library. Instruments are recognized from the sound: synths and samples can pass for real ones, and quiet ones can be missed.")
-            if failure == nil { graph(sections) }
+            if failure == nil { graph(sections, points) }
+            if points == nil, guide != nil, let sections, let start = MixGuide.initial(duration: sections.duration) {
+                HStack(spacing: 6) {
+                    Text("No clear beat to find mix points by.").foregroundStyle(.secondary)
+                    Button("Set Your Own") { library.setMixPoints(start, of: track.id) }.buttonStyle(TintedLink()).help("Adds In and Out flags to the waveform, for you to move")
+                }
+            }
         }
         .task(id: "\(track.id) \(track.modified) \(track.correctedBPM ?? 0)") {
-            points = nil
-            let new = await library.mixPoints(of: track)
-            if !Task.isCancelled { points = new }
+            guide = nil
+            let new = await library.mixGuide(of: track)
+            if !Task.isCancelled { guide = new }
         }
         .task(id: "\(track.id) \(track.modified)") {
             found = nil
@@ -39,7 +47,7 @@ struct SongMap: View {
         }
     }
 
-    private func graph(_ sections: SongSections?) -> some View {
+    private func graph(_ sections: SongSections?, _ points: MixPoints?) -> some View {
         let duration = sections?.duration ?? 1
         let keys = sections?.keys ?? [], tempos = sections?.tempos ?? []
         // A song that stays in one key is in the one shown at the top, which may come from its tags.
@@ -64,18 +72,18 @@ struct SongMap: View {
                     context.fill(Path(CGRect(x: size.width * start / duration, y: 0, width: 1, height: size.height)), with: .style(.primary.opacity(0.6)))
                 }
             }
-            .frame(height: 64)
+            .frame(height: 64).accessibilityHidden(true)
             .overlay {
-                if let points, sections != nil { MixMarks(points: points, duration: duration) }
+                if let points, sections != nil {
+                    MixMarks(points: points, guide: guide ?? MixGuide(), track: track, duration: duration) { library.setMixPoints($0, of: track.id) }
+                }
             }
-            .overlay { Playhead(id: track.id, duration: duration) }
+            .overlay { Playhead(id: track.id, duration: duration).allowsHitTesting(false).accessibilityHidden(true) }
             Labels(starts: shown.map(\.start), duration: duration) { i in
                 let key = shown[i].key
                 SectionLabel(long: "\(key.camelot) \(key.name)", short: key.camelot, color: Color(key), help: "\(key.camelot), \(key.name), from \(time(shown[i].start))")
             }
         }
-        // The sentence above says the same.
-        .accessibilityHidden(true)
     }
 
     private func summary(_ sections: SongSections) -> String {
@@ -97,27 +105,115 @@ struct SongMap: View {
     }
 }
 
-/// Flags on the waveform where to mix the song in and out.
+/// Flags on the waveform where to mix the song in and out, which can be dragged, or clicked to move them by a beat.
 private struct MixMarks: View {
     let points: MixPoints
+    let guide: MixGuide
+    let track: Track
     let duration: Double
+    /// Nil goes back to what was found.
+    let save: (MixPoints?) -> Void
+    /// While one is dragged.
+    @State private var dragged: MixPoints?
+    @State private var opened: MixGuide.Point?
 
     var body: some View {
         GeometryReader { area in
-            let start = area.size.width * points.mixIn / duration, end = area.size.width * points.mixOut / duration
-            mark("In", "Mix in from \(time(points.mixIn)), where its beat starts").offset(x: start)
-            mark("Out", "Mix out from \(time(points.mixOut)), where the sound changes with time left for a mix").offset(x: end)
+            let shown = dragged ?? points
+            ForEach([MixGuide.Point.mixIn, .mixOut], id: \.self) { point in
+                let place = point == .mixIn ? shown.mixIn : shown.mixOut
+                MixFlag(name: point.name)
+                    .onTapGesture { opened = point }
+                    .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("waveform")).onChanged { drag in
+                        // From where it was, rather than to where it's held.
+                        let start = point == .mixIn ? points.mixIn : points.mixOut
+                        dragged = guide.moving(point, of: points, to: start + drag.translation.width / area.size.width * duration, duration: duration)
+                    }.onEnded { _ in
+                        if let dragged, dragged != points { save(dragged) }
+                        dragged = nil
+                    })
+                    .popover(isPresented: Binding(get: { opened == point }, set: { if !$0, opened == point { opened = nil } }), arrowEdge: .bottom) {
+                        MixPointEditor(point: point, points: points, guide: guide, track: track, duration: duration, save: save)
+                    }
+                    .help("\(point.title) from \(exactTime(place)). Drag to move it, or click to move it by a beat.")
+                    .accessibilityElement().accessibilityLabel("\(point.title) from \(time(place))").accessibilityAddTraits(.isButton)
+                    .accessibilityAction { opened = point }
+                    .accessibilityAdjustableAction { change in
+                        save(guide.moving(point, of: points, by: change == .increment ? 1 : -1, length: track.beatLength, duration: duration))
+                    }
+                    .offset(x: area.size.width * place / duration)
+            }
         }
+        .coordinateSpace(.named("waveform"))
     }
+}
 
-    private func mark(_ name: String, _ help: String) -> some View {
+private struct MixFlag: View {
+    let name: String
+
+    var body: some View {
         HStack(alignment: .top, spacing: 0) {
             Rectangle().fill(.primary).frame(width: 1.5)
             Text(name).font(.caption2.weight(.semibold)).foregroundStyle(.background).padding(.horizontal, 4).padding(.vertical, 1)
                 .background(.primary, in: UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3))
         }
-        .fixedSize(horizontal: true, vertical: false).help(help)
+        .fixedSize(horizontal: true, vertical: false).contentShape(Rectangle())
+        .onHover { ($0 ? NSCursor.openHand : .arrow).set() }
     }
+}
+
+/// Moves a mix point by beats and bars, which are too small to drag by, and plays the song from there.
+private struct MixPointEditor: View {
+    @Environment(Player.self) private var player
+    let point: MixGuide.Point
+    let points: MixPoints
+    let guide: MixGuide
+    let track: Track
+    let duration: Double
+    let save: (MixPoints?) -> Void
+
+    var body: some View {
+        let place = point == .mixIn ? points.mixIn : points.mixOut
+        VStack(spacing: 12) {
+            Text("\(point.title) from \(exactTime(place))").font(.headline).monospacedDigit()
+            HStack(spacing: 6) {
+                step("backward.end.fill", "Back a bar", -4)
+                step("chevron.left", "Back a beat", -1)
+                Button("Play from Here", systemImage: "play.fill") { player.play(track, from: place) }
+                step("chevron.right", "Forward a beat", 1)
+                step("forward.end.fill", "Forward a bar", 4)
+            }
+            if guide.beats.isEmpty {
+                Text("This song’s beat isn’t clear, so moves go by its BPM.").font(.caption).foregroundStyle(.secondary)
+            }
+            if track.adjustedMix != nil {
+                Button(guide.points == nil ? "Remove Mix Points" : "Use the Points That Were Found") { save(nil) }.buttonStyle(.link)
+                    .help("For both mix in and mix out")
+            }
+        }
+        .padding(16)
+    }
+
+    private func step(_ symbol: String, _ label: String, _ beats: Int) -> some View {
+        Button { save(guide.moving(point, of: points, by: beats, length: track.beatLength, duration: duration)) } label: { Image(systemName: symbol).frame(width: 14) }
+            .help(label).accessibilityLabel(label)
+    }
+}
+
+private extension MixGuide.Point {
+    var name: String { self == .mixIn ? "In" : "Out" }
+    var title: String { self == .mixIn ? "Mix in" : "Mix out" }
+}
+
+private extension Track {
+    /// In seconds.
+    var beatLength: Double { 60 / (bpm(preferTags: false)?.value ?? 120) }
+}
+
+/// To a tenth of a second.
+private func exactTime(_ seconds: Double) -> String {
+    let tenths = Int((seconds * 10).rounded())
+    return "\(time(Double(tenths / 10))).\(tenths % 10)"
 }
 
 /// Its own view, so that only this is redrawn as the song plays.
@@ -151,6 +247,8 @@ private struct Labels<Content: View>: View {
             }
         }
         .frame(height: 16)
+        // The sentence above says the same.
+        .accessibilityHidden(true)
     }
 }
 

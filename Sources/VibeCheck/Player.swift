@@ -14,6 +14,8 @@ final class Player {
     private(set) var albumID: Album.ID?
     /// Called once per song, after enough of it was heard to count as a play.
     @ObservationIgnored var onPlay: ((Track.ID) -> Void)?
+    /// Where to mix a song in and out, for previews.
+    @ObservationIgnored var mixPoints: (@MainActor @Sendable (Track.ID) async -> MixPoints?)?
     @ObservationIgnored private var heard = 0.0
     /// The songs that next and previous step through, as they were listed when playback started.
     private var list: [Track] = []
@@ -75,7 +77,11 @@ final class Player {
         previewFailure = nil
         previewTask = Task {
             do {
-                guard let transition = try await Transition.find(from: from, to: to, preferTags: preferTags) else { throw AnalysisError.decodeFailed("these songs don’t mix") }
+                async let first = mixPoints?(from.id)
+                async let second = mixPoints?(to.id)
+                let (out, into) = await (first?.mixOut, second?.mixIn)
+                try Task.checkCancellation()
+                guard let transition = try await Transition.find(from: from, out: out, to: to, in: into, preferTags: preferTags) else { throw AnalysisError.decodeFailed("these songs don’t mix") }
                 let item = try await TransitionMixer.item(for: transition)
                 guard !Task.isCancelled else { return }
                 preview?.transition = transition
@@ -94,6 +100,13 @@ final class Player {
         previewer.replaceCurrentItem(with: nil)
         // Views watch this, so it's left alone if there's nothing to stop.
         if preview != nil { preview = nil }
+    }
+
+    /// Plays a song from a moment in it.
+    func play(_ track: Track, from seconds: Double) {
+        stopPreview()
+        if self.track?.id != track.id { play(track, in: [track]) } else if !isPlaying { toggle() }
+        seek(to: seconds)
     }
 
     /// Plays one song, then stops. Next and previous go to its neighbors in `songs`.

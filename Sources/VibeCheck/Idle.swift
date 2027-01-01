@@ -55,3 +55,18 @@ final class Refresher {
     /// For progress updates: skipped if the last run was recent, so follow the final one with `now`.
     func occasionally() { if !isRunning, ContinuousClock.now >= restUntil { now() } }
 }
+
+/// Lets a few through at a time, in order.
+@MainActor
+final class Gate {
+    private var free: Int
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(_ count: Int) { free = count }
+
+    func enter() async {
+        if free > 0 { free -= 1 } else { await withCheckedContinuation { waiting.append($0) } }
+    }
+
+    func leave() { if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() } }
+}

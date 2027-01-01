@@ -826,6 +826,44 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(MixPoints.find([]) == nil && MixPoints.find(bars(intro: 0, 6, outro: 0)) == nil)
 }
 
+@Test func movingMixPoints() {
+    // A beat every half second, from 10 to 190 seconds into a song of 200.
+    let guide = MixGuide(beats: (20...380).map { Double($0) / 2 }), points = MixPoints(mixIn: 20, mixOut: 170)
+    func dragged(_ point: MixGuide.Point, _ time: Double) -> MixPoints { guide.moving(point, of: points, to: time, duration: 200) }
+    #expect(dragged(.mixIn, 30.2) == MixPoints(mixIn: 30, mixOut: 170) && dragged(.mixOut, 150.3) == MixPoints(mixIn: 20, mixOut: 150.5))
+    // Where there is no beat it goes anywhere, but the two stay apart and off the end.
+    #expect(dragged(.mixIn, 3.21).mixIn == 3.21 && dragged(.mixIn, -5).mixIn == 0)
+    #expect(dragged(.mixIn, 180).mixIn == 162 && dragged(.mixOut, 5).mixOut == 28 && dragged(.mixOut, 250).mixOut == 192)
+    #expect(guide.moving(.mixOut, of: points, to: 100, duration: 20) == points)
+    let nudged = guide.moving(.mixOut, of: points, by: -4, length: 9, duration: 200)
+    #expect(nudged.mixOut == 168 && guide.moving(.mixIn, of: nudged, by: 1, length: 9, duration: 200).mixIn == 20.5)
+    // Without known beats, by how long one should be.
+    #expect(MixGuide().moving(.mixIn, of: points, by: -4, length: 0.5, duration: 200).mixIn == 18)
+    #expect(MixGuide.initial(duration: 50) == nil && MixGuide.initial(duration: 200) == MixPoints(mixIn: 0, mixOut: 170))
+    #expect(BeatGrid(bars: [.init(start: 1, bpm: 120), .init(start: 3, bpm: 60)], bpm: 100).beats == [1, 1.5, 2, 2.5, 3, 4, 5, 6])
+
+    var old = track("a", bpm: 120, key: nil), new = old
+    old.adjustedMix = points
+    new.keepHistory(from: old)
+    #expect(new.adjustedMix == points)
+}
+
+@Test func vocalClashes() {
+    func clashes(_ out: [Double], _ into: [Double], bpm: Double = 120, speed: Double = 1) -> Bool {
+        MixVocals(out: out, into: []).clashes(with: MixVocals(out: [], into: into), bpm: bpm, speed: speed)
+    }
+    let sung = [Double](repeating: 0.8, count: 11), none = [Double](repeating: 0.1, count: 11)
+    #expect(clashes(sung, sung) && !clashes(sung, none) && !clashes(none, sung) && !clashes(sung, []))
+    // One stops as the other starts, or they only meet for a moment.
+    #expect(!clashes([0.9, 0.9, 0.9, 0.9, 0, 0, 0, 0], [0, 0, 0, 0, 0.9, 0.9, 0.9, 0.9]))
+    #expect(!clashes([0.9, 0.9, 0.9, 0.9, 0.9, 0, 0, 0], [0, 0, 0, 0, 0.9, 0.9, 0.9, 0.9]))
+    // A short gap is part of the singing.
+    #expect(clashes([0.9, 0.1, 0.9, 0, 0, 0, 0, 0], sung))
+    // Only while both are heard, which is for eight seconds at the least and 32 beats.
+    let late = [0, 0, 0, 0, 0, 0, 0.9, 0.9, 0.9, 0.9, 0.9]
+    #expect(clashes(late, sung, bpm: 100) && !clashes(late, sung, bpm: 170))
+}
+
 @Test func vibeMixTempos() {
     func song(_ name: String, _ bpm: Double, _ key: String) -> Track {
         var song = track(name, bpm: bpm, key: key)
@@ -1155,6 +1193,20 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let transition = try await Transition.find(from: a, to: b, bpm: 124, speed: 124 / 129.6)
     #expect(abs(transition.speed / (124 / 129.0) - 1) < 0.002 && transition.fit > 0.5)
     #expect(abs(transition.overlap - 32 * 60 / 124) < 0.1 && transition.entry >= 3)
+    // With mix points, each song is mixed from there, and the second is only moved by what it takes to line up the beats.
+    let onBeat = 3.3 + 16 * 60 / 129.0
+    let pointed = try await Transition.find(from: a, out: 30, to: b, in: onBeat + 0.04, bpm: 124, speed: 124 / 129.0)
+    let from = pointed.start + pointed.lead, usual = 32 * 60 / 124.0
+    #expect(abs(from - 30) < 0.001 && abs(pointed.overlap - usual) < 0.1 && pointed.fit > 0.5)
+    // 30 seconds is exactly on a beat of the first song.
+    #expect(abs(pointed.entry - onBeat) < 0.02)
+    let late = try await Transition.find(from: a, out: 81, to: b, in: 60, bpm: 124, speed: 124 / 129.0)
+    #expect(abs(late.start + late.lead - 81) < 0.001 && late.overlap <= 9.1 && late.entry + late.length <= 80.01)
+    // The user's own points are what is exported, without looking for any.
+    var own = track(a.path, bpm: nil, key: nil)
+    own.adjustedMix = MixPoints(mixIn: 1, mixOut: 70.5)
+    let exported = String(decoding: try await RekordboxExport(Playlist(name: "x", songs: [own]), addsCues: true, preferTags: false).xml, as: UTF8.self)
+    #expect(exported.contains("Start=\"1.000\"") && exported.contains("Start=\"70.500\""))
     try await TransitionMixer.write(transition, to: out)
 
     let mixed = try AVAudioFile(forReading: out)

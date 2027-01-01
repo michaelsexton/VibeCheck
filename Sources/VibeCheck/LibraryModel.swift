@@ -498,15 +498,61 @@ final class LibraryModel {
         return sections
     }
 
-    /// Where to mix a song in and out. Nil if its beat isn't clear. Worked out when first asked for, then kept.
-    func mixPoints(of track: Track) async -> MixPoints? {
+    /// Where to mix a song in and out, and where its beats are. Worked out when first asked for, then kept.
+    func mixGuide(of track: Track) async -> MixGuide? {
         guard track.duration <= SectionFinder.longest else { return nil }
-        let key = "mix points \(MixPoints.version) \(track.bpm(preferTags: false)?.value ?? 0) \(track.intro?.beat ?? -1) \(track.modified.timeIntervalSince1970) \(track.path)"
-        // A list, as none is an answer too.
-        if let known = try? await store?.cached([MixPoints].self, key: key, maxAge: .infinity) { return known.first }
-        guard let found = try? await MixPoints.find(for: track).map({ [$0] }) ?? [], !Task.isCancelled else { return nil }
-        try? await store?.cache(found, key: key)
-        return found.first
+        let key = "mix guide \(MixPoints.version) \(track.bpm(preferTags: false)?.value ?? 0) \(track.intro?.beat ?? -1) \(track.modified.timeIntervalSince1970) \(track.path)"
+        return await keeping(key) { try await MixGuide.find(for: track) }
+    }
+
+    /// The user's own where they've set them. Nil if the song has none.
+    func mixPoints(of id: Track.ID) async -> MixPoints? {
+        guard let track = tracks[id] else { return nil }
+        if let own = track.adjustedMix { return own }
+        return await mixGuide(of: track)?.points
+    }
+
+    /// Nil goes back to those that were found.
+    func setMixPoints(_ points: MixPoints?, of id: Track.ID) {
+        guard var track = tracks[id], track.adjustedMix != points else { return }
+        track.adjustedMix = points
+        tracks[id] = track
+        // Nothing that's listed goes by these.
+        write { [track] in try await $0.save([track]) }
+    }
+
+    /// Whether both songs have vocals while one is mixed into the other. Nil if it can't be told.
+    func vocalsClash(from: Track.ID, to: Track.ID) async -> Bool? {
+        // A list asks about many songs at once, and each takes a second or two the first time.
+        await listening.enter()
+        defer { listening.leave() }
+        guard !Task.isCancelled, let from = tracks[from], let to = tracks[to], let first = await vocals(of: from), !Task.isCancelled, let second = await vocals(of: to) else { return nil }
+        return MixVocals.clash(from: from, first, to: to, second, preferTags: preferTags)
+    }
+
+    private func vocals(of track: Track) async -> MixVocals? {
+        let points = await mixPoints(of: track.id)
+        let place = points.map { "\($0.mixIn) \($0.mixOut)" } ?? "none \(track.bpm(preferTags: false)?.value ?? 0)"
+        return await keeping("mix vocals \(MixVocals.version) \(place) \(track.modified.timeIntervalSince1970) \(track.path)") { try await MixVocals.find(for: track, points) } ?? nil
+    }
+
+    @ObservationIgnored private let listening = Gate(3)
+    @ObservationIgnored private var findings: [String: Task<any Sendable, Never>] = [:]
+
+    /// What was found before, or else what `find` does, which is then kept. Asking again meanwhile waits for the same answer.
+    private func keeping<T: Codable & Sendable>(_ key: String, _ find: @escaping @Sendable () async throws -> T) async -> T? {
+        if let running = findings[key] { return await running.value as? T }
+        let store = store
+        let task = Task<any Sendable, Never>.detached(priority: .userInitiated) {
+            if let known = try? await store?.cached([T].self, key: key, maxAge: .infinity)?.first { return known }
+            guard let found = try? await find() else { return Optional<T>.none }
+            try? await store?.cache([found], key: key)
+            return found
+        }
+        findings[key] = task
+        let found = await task.value as? T
+        findings[key] = nil
+        return found
     }
 
     private struct SongTooLong: LocalizedError {

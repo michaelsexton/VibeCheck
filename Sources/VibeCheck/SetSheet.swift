@@ -143,7 +143,7 @@ struct SetSheet: View {
         HStack(spacing: 12) {
             SongRow(track: track, preferTags: library.preferTags, playing: player.track?.id == track.id && player.isPlaying,
                     note: note(track, step), vibe: before.flatMap { library.vibes.comparison(of: track.id, with: $0.id) },
-                    genre: step?.genre, tempo: step?.match.tempoLabel, play: { player.toggle(track, in: draft?.songs ?? [track]) })
+                    genre: step?.genre, tempo: step?.match.tempoLabel, mix: before.map { SongMix(from: $0.id, to: track.id) }, play: { player.toggle(track, in: draft?.songs ?? [track]) })
             if before == nil, draft?.hasIntro == true {
                 Button("Swap Intro", systemImage: "arrow.triangle.2.circlepath", action: swapIntro)
                     .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(isWorking).help("Open with another song")

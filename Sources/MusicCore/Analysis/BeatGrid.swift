@@ -11,6 +11,9 @@ public struct BeatGrid: Equatable, Sendable {
     /// Over the whole song.
     public var bpm: Double
 
+    /// Every beat, to the nearest millisecond.
+    var beats: [Double] { bars.flatMap { bar in (0..<4).map { ((bar.start + Double($0) * 60 / bar.bpm) * 1000).rounded() / 1000 } } }
+
     /// Songs whose beats stay this close to an even grid, in seconds, don't need one of their own.
     static let tolerance = 0.03
     /// Nor do those where an even grid hits this much of what the beats do.

@@ -60,6 +60,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
 
     /// The user's own correction, which always wins.
     public var correctedBPM: Double?
+    /// Where the user wants to mix it in and out, which also always wins.
+    public var adjustedMix: MixPoints?
 
     init(path: String, fileSize: Int64, modified: Date, title: String, artist: String, albumArtist: String? = nil,
          album: String? = nil, genre: String? = nil, year: Int? = nil, trackNumber: Int? = nil, duration: Double,
@@ -91,6 +93,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     /// Takes over what the user did to an earlier version of the same file.
     public mutating func keepHistory(from old: Track) {
         correctedBPM = old.correctedBPM
+        adjustedMix = old.adjustedMix
         playCount = old.playCount
         lastPlayed = old.lastPlayed
         // Most changes are to tags, so what was detected still stands until the song is done again.

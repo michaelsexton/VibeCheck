@@ -36,6 +36,7 @@ struct VibeCheckApp: App {
                 .frame(minWidth: 820, minHeight: 480)
                 .onAppear {
                     player.onPlay = { [library] in library.recordPlay(of: $0) }
+                    player.mixPoints = { [library] in await library.mixPoints(of: $0) }
                     ListSpaceBar.watch { [player] in player.toggle() }
                 }
         }
@@ -329,7 +330,8 @@ private struct PreviewBar: View {
         guard let transition = preview.transition else { return "Lining up the beats…" }
         let change = (transition.speed - 1) * 100
         let tempo = abs(change) < 0.05 ? "Same tempo" : "Second song played \(abs(change).formatted(.number.precision(.fractionLength(1))))% \(change > 0 ? "faster" : "slower")"
-        return transition.fit < Transition.clearFit ? tempo + ". No clear beat to line up here." : tempo
+        let place = "Out at \(time(transition.start + transition.lead)), in at \(time(transition.entry)). \(tempo)"
+        return transition.fit < Transition.clearFit ? place + ". No clear beat to line up here." : place
     }
 }
 

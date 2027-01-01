@@ -31,10 +31,11 @@ public struct Transition: Sendable, Equatable {
     /// How far the known BPM may be off.
     private static let doubt = 0.015
 
-    /// Nil if the first song doesn't end in a tempo and key that mix with those the second starts in.
-    public static func find(from a: Track, to b: Track, preferTags: Bool) async throws -> Transition? {
+    /// Nil if the first song doesn't end in a tempo and key that mix with those the second starts in. Where a song has no mix point,
+    /// a place is found by where its sound starts or ends.
+    public static func find(from a: Track, out: Double? = nil, to b: Track, in entry: Double? = nil, preferTags: Bool) async throws -> Transition? {
         guard let bpm = a.mixing(at: a.ending, preferTags: preferTags)?.bpm, let match = match(from: a, to: b, preferTags: preferTags) else { return nil }
-        return try await find(from: a.url, to: b.url, bpm: bpm, speed: 1 / (1 + match.tempoChange))
+        return try await find(from: a.url, out: out, to: b.url, in: entry, bpm: bpm, speed: 1 / (1 + match.tempoChange))
     }
 
     public static func match(from a: Track, to b: Track, preferTags: Bool) -> MixMatch? {
@@ -42,21 +43,44 @@ public struct Transition: Sendable, Equatable {
     }
 
     /// `bpm` is what the first song ends at, and `speed` what brings the second to it.
-    public static func find(from a: URL, to b: URL, bpm: Double, speed: Double) async throws -> Transition {
-        let rate = AudioAnalyzer.sampleRate
-        async let ending = AudioDecoder.decodeEdge(url: a, sampleRate: rate, seconds: heard, atEnd: true)
-        async let opening = AudioDecoder.decodeEdge(url: b, sampleRate: rate, seconds: heard, atEnd: false)
-        let (last, first) = try await (ending, opening)
+    public static func find(from a: URL, out: Double? = nil, to b: URL, in chosen: Double? = nil, bpm: Double, speed: Double) async throws -> Transition {
+        let rate = AudioAnalyzer.sampleRate, usual = usualOverlap(bpm: bpm)
+        // Mix points can be further in.
+        let begun = max(heard, (chosen ?? 0) + (usual + after) * speed * 1.05 + 5)
+        async let closing = { () async throws -> (start: Double, samples: [Float]) in
+            guard let out else { return try await AudioDecoder.decodeEdge(url: a, sampleRate: rate, seconds: heard, atEnd: true) }
+            let start = max(0, out - before)
+            return (start, try await AudioDecoder.decodePart(url: a, sampleRate: rate, from: start, seconds: heard))
+        }()
+        async let opening = AudioDecoder.decodeEdge(url: b, sampleRate: rate, seconds: begun, atEnd: false)
+        let (last, first) = try await (closing, opening)
         guard let audibleA = audible(last.samples, above: faded), let audibleB = audible(first.samples, above: silent) else { throw AnalysisError.silent }
-        let available = min(audibleA.upperBound, Double(first.samples.count) / rate - audibleB.lowerBound)
+        let firstLength = Double(first.samples.count) / rate, lastLength = Double(last.samples.count) / rate
+        let from = min(chosen ?? audibleB.lowerBound, firstLength), until = out.map { $0 - last.start }
+        // A fade only counts if the user didn't choose to mix during it.
+        let ending = until.map { $0 + overlaps.lowerBound / 2 > audibleA.upperBound ? lastLength : audibleA.upperBound } ?? audibleA.upperBound
+        let available = min(until.map { 2 * (ending - $0) } ?? ending, firstLength - from)
         guard available > overlaps.lowerBound / 2 else { throw AnalysisError.tooShort }
-        let overlap = min(available / 2, max(overlaps.lowerBound, min(overlaps.upperBound, beats * 60 / bpm)))
-        let mixStart = audibleA.upperBound - overlap
-        let beat = 60 / bpm
-        let aligned = align(last.samples, from: mixStart, first.samples, from: audibleB.lowerBound, seconds: overlap, within: 4 * beat, speed: speed)
-        let entry = audibleB.lowerBound + aligned.shift, lead = min(before, mixStart)
-        return Transition(from: a, to: b, start: last.start + mixStart - lead, end: last.start + audibleA.upperBound, lead: lead, entry: entry,
-                          length: min(Double(first.samples.count) / rate - entry, (overlap + after) * aligned.speed), speed: aligned.speed, fit: aligned.fit)
+        let overlap = min(available / 2, usual), mixStart = until ?? ending - overlap, beat = 60 / bpm
+        // A mix point says which beat it is, so it's only moved to line up exactly. That takes reading from a little before it.
+        let early = chosen == nil ? 0 : min(from, beat / 4)
+        var aligned = align(last.samples, from: mixStart, first.samples, from: from - early, seconds: overlap, within: chosen == nil ? 4 * beat : beat / 2, speed: speed)
+        if chosen != nil, aligned.fit < clearFit { (aligned.shift, aligned.speed) = (early, speed) }
+        let entry = from - early + aligned.shift, lead = min(before, last.start + mixStart)
+        return Transition(from: a, to: b, start: last.start + mixStart - lead, end: last.start + mixStart + overlap, lead: lead, entry: entry,
+                          length: min(firstLength - entry, (overlap + after) * aligned.speed), speed: aligned.speed, fit: aligned.fit)
+    }
+
+    /// How long both songs are heard, if both last that long.
+    static func usualOverlap(bpm: Double) -> Double { max(overlaps.lowerBound, min(overlaps.upperBound, beats * 60 / bpm)) }
+
+    /// Where the first song is mixed out of and the second into without mix points, before lining up their beats.
+    static func usualPlaces(in url: URL, bpm: Double) async throws -> MixPoints? {
+        let rate = AudioAnalyzer.sampleRate
+        let last = try await AudioDecoder.decodeEdge(url: url, sampleRate: rate, seconds: heard, atEnd: true)
+        let first = try await AudioDecoder.decodeEdge(url: url, sampleRate: rate, seconds: heard, atEnd: false)
+        guard let ending = audible(last.samples, above: faded)?.upperBound, let opening = audible(first.samples, above: silent)?.lowerBound else { return nil }
+        return MixPoints(mixIn: opening, mixOut: max(0, last.start + ending - usualOverlap(bpm: bpm)))
     }
 
     /// From the first half second that is loud enough to the last. Nil for silence.

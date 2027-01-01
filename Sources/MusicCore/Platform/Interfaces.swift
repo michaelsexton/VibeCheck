@@ -53,6 +53,8 @@ protocol AudioDecoding {
     static func decodeExcerpts(url: URL, sampleRate: Double, count: Int, seconds: Double, margin: Double) async throws -> [[Float]]
     /// Decodes the first or last `seconds` to mono, with where they start in the file.
     static func decodeEdge(url: URL, sampleRate: Double, seconds: Double, atEnd: Bool) async throws -> (start: Double, samples: [Float])
+    /// Decodes up to `seconds` from a place in the file to mono.
+    static func decodePart(url: URL, sampleRate: Double, from start: Double, seconds: Double) async throws -> [Float]
     /// How long the file says it is, and how much of it can be decoded from the start, in seconds.
     static func playableSeconds(in url: URL) throws -> (declared: Double, playable: Double)
     /// Whether an error from the system's decoder means that the file is probably damaged.

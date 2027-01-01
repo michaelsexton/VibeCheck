@@ -52,13 +52,24 @@ Camelot wheel, so keys that mix well have similar colors.
 ## Mix points
 
 The waveform on a song's page has two flags, both at the start of a bar. "In" is where the beat comes in, to line up with the song before. "Out" is where to bring in the next song: where the sound changes
-most with 6 to 20 bars to go, and best about eight. They're worked out when the page opens, and kept. Songs whose beat isn't clear have none.
+most with 6 to 20 bars to go, and best about eight. They're worked out when the page opens, and kept. Songs whose beat isn't clear have none, but you can set your own.
+
+Drag a flag to move it; it goes to the nearest beat. Click it to move it by a beat or a bar, play the song from there, or go back to the points that were found. Yours are kept in the library, also when the file's tags change, and always win.
+They are used for previews and as cues in rekordbox. They don't change which songs are suggested.
 
 "Export Vibe to rekordbox XML" has a checkbox to add them as memory cues, which leaves hot cues free. For songs already in rekordbox they only arrive with Import To Collection, which may replace cue points.
+M4A files get no cues, as it isn't known where rekordbox starts counting in them.
 
 They are a place to start, not a rule. On 94 songs that rekordbox had analyzed, 67 got mix points, and about three in four of their mix-out points were within 40 ms of a beat in rekordbox's grid. rekordbox marked an
 outro in 56 of them: the mix-out point was within a bar of its start for 16, and within eight bars for 40. It was about five bars earlier on average (the median), and a little over half were at the start of one of rekordbox's bars.
 `music-analyze --mix-points <file> <BPM>` prints them.
+
+## Vocal clashes
+
+"Vocals may clash" under a song in Mixes well, VibeMix, a vibe's examples or a set means that both songs have vocals for at least four seconds while one is mixed into the other, going by the same places as
+the preview. It doesn't change which songs are picked; moving a mix point, or swapping the song, can avoid it. macOS's sound classifier listens to the 22 seconds from each mix point (`MixVocals`), when a list first
+shows the song. In 77 songs it heard vocals around the mix-out point in 1 of the 33 where the instrument check,
+which uses the same classifier on the whole song, found none, and in 21 of the other 44. Of 234 pairs that mix, 9 were marked. Voices through a vocoder, and quiet ones, can be missed.
 
 ## Idle work
 
@@ -221,12 +232,14 @@ scale away from the intensity asked for. Damaged files are left out of sets and 
 
 The headphones button plays the end of one song into the start of the next. It's beside each song in Mixes well, VibeMix and a set's draft,
 and beside a vibe's examples where the one before mixes into it. You hear about ten seconds of the first song, both for 32 beats (8 to 20
-seconds), then the second. The second is sped up or slowed down to match, without changing its pitch. Fades and silence are skipped. The space bar
+seconds), then the second. The first is mixed out from its mix-out point and the second comes in at its mix-in point (see Mix points); the player says where
+those are. Without them, it's the last part of the first song and the first of the second, without fades and silence. The second is sped up or slowed down to match, without changing its pitch. The space bar
 stops it, and it doesn't count as a play. The files aren't changed.
 
 Beats are lined up by the notes heard in both songs (`Transition`), which also corrects a BPM that is up to 1.5% off. In 150 random pairs from
 a real library, 80 had a beat clear enough in both to do so; for the rest the player says so. With the tempo deliberately wrong, 3% passed as
-clear. It takes about a quarter of a second to prepare. `music-analyze --transition <first> <second> <output.wav>` saves one to a file.
+clear. It takes about a quarter of a second to prepare, and a second or two more the first time, to find the mix points. In 40 pairs of songs with mix points the beat was
+clear in 25, against 24 when lined up without them. `music-analyze --transition <first> <second> <output.wav>` saves one to a file.
 
 ## Albums
 

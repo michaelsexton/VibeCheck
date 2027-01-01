@@ -259,7 +259,8 @@ struct VibeDetail: View {
         HStack(spacing: 12) {
             SongRow(track: step.track, preferTags: library.preferTags, playing: player.track?.id == step.id && player.isPlaying,
                     note: step.match.relation.label, starts: edges(step), vibe: library.vibes.comparison(of: step.id, with: neighbor.id),
-                    genre: step.genre, tempo: step.match.tempoLabel, showsCollection: true, play: { player.toggle(step.track, in: songs) })
+                    genre: step.genre, tempo: step.match.tempoLabel, showsCollection: true,
+                    mix: isBefore ? SongMix(from: step.id, to: neighbor.id) : SongMix(from: neighbor.id, to: step.id), play: { player.toggle(step.track, in: songs) })
             TransitionButton(from: isBefore ? step.track : neighbor, to: isBefore ? neighbor : step.track, preferTags: library.preferTags, player: player)
             Button { swap(step.id) } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(isPicking || unswappable.contains(step.id))
@@ -288,7 +289,7 @@ struct VibeDetail: View {
 
     private func row(_ track: Track, after previous: Track? = nil, isSuggestion: Bool = false, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
-            SongListRow(track: track, showArtist: true, showsCollection: isSuggestion, preferTags: library.preferTags,
+            SongListRow(track: track, showArtist: true, showsCollection: isSuggestion, mix: isSuggestion ? nil : previous.map { SongMix(from: $0.id, to: track.id) }, preferTags: library.preferTags,
                         playing: player.track?.id == track.id && player.isPlaying) {
                 player.toggle(track, in: songs)
             }
@@ -343,6 +344,39 @@ struct CollectionNote: View {
                 .font(.caption).foregroundStyle(isCut ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)).lineLimit(1)
                 .help("On “\(track.album ?? "")”. " + (isCut ? "It stops at full volume, so it may be hard to mix out of. " : "") + "This doesn’t affect how songs are picked.")
                 .task(id: track) { ends = await library.ends(of: track) }
+        }
+    }
+}
+
+struct SongMix: Hashable {
+    let from: Track.ID, to: Track.ID
+}
+
+/// Says that both songs have vocals while one is mixed into the other.
+struct ClashNote: View {
+    @Environment(LibraryModel.self) private var library
+    let mix: SongMix
+    @State private var clashes = false
+
+    private struct Request: Hashable {
+        let mix: SongMix
+        let points: [MixPoints?], changes: [Date?], tempos: [Double?]
+    }
+
+    var body: some View {
+        let songs = [library.track(mix.from), library.track(mix.to)]
+        // Something has to be there for the task to run.
+        ZStack {
+            if clashes {
+                Label("Vocals may clash", systemImage: "music.mic").font(.caption).foregroundStyle(.orange).lineLimit(1)
+                    .help("Both songs have vocals while “\(songs[0]?.title ?? "")” is mixed into “\(songs[1]?.title ?? "")”. Moving a mix point on either song’s page can avoid that. This doesn’t affect how songs are picked.")
+            } else {
+                Color.clear.frame(width: 1, height: 0)
+            }
+        }
+        .task(id: Request(mix: mix, points: songs.map { $0?.adjustedMix }, changes: songs.map { $0?.modified }, tempos: songs.map { $0?.bpm(preferTags: library.preferTags)?.value })) {
+            let found = await library.vocalsClash(from: mix.from, to: mix.to) ?? false
+            if !Task.isCancelled { clashes = found }
         }
     }
 }
@@ -467,6 +501,8 @@ struct SongListRow: View {
     let showArtist: Bool
     /// Whether to say so if it's from a mix or compilation.
     var showsCollection = false
+    /// The two songs that are mixed here, to say so if their vocals clash.
+    var mix: SongMix?
     let preferTags: Bool
     let playing: Bool
     let play: () -> Void
@@ -483,6 +519,7 @@ struct SongListRow: View {
                 Text(track.title).lineLimit(1)
                 if showArtist { Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 if showsCollection { CollectionNote(track: track) }
+                if let mix { ClashNote(mix: mix) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             BPMCell(track: track, preferTags: preferTags).frame(width: 56, alignment: .leading)

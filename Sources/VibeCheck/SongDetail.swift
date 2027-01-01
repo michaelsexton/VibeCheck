@@ -167,7 +167,7 @@ struct SongDetail: View {
                     ForEach(matches.prefix(matchesShown)) { match in
                         HStack(spacing: 12) {
                             SongRow(track: match.track, preferTags: library.preferTags, playing: isPlaying(match.id),
-                                    note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: match.tempoLabel,
+                                    note: match.relation.label, starts: place(bpm: match.startBPM, key: match.startKey).map { "Starts \($0)" }, vibe: library.vibes.comparison(of: match.id, with: id), genre: found.genres[match.id], tempo: match.tempoLabel, mix: SongMix(from: id, to: match.id),
                                     open: { showSong(match.id) }, play: { player.toggle(match.track, in: [track] + matches.map(\.track)) })
                             TransitionButton(from: track, to: match.track, preferTags: library.preferTags, player: player)
                         }
@@ -281,6 +281,8 @@ struct SongRow: View {
     let tempo: String?
     /// Whether to say so if it's from a mix or compilation.
     var showsCollection = false
+    /// The two songs that are mixed here, to say so if their vocals clash.
+    var mix: SongMix?
     /// Nil in lists that open songs with a double-click instead.
     var open: (() -> Void)?
     let play: () -> Void
@@ -305,6 +307,7 @@ struct SongRow: View {
                 Text(track.title).lineLimit(1)
                 Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if showsCollection { CollectionNote(track: track) }
+                if let mix { ClashNote(mix: mix) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
