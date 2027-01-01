@@ -92,7 +92,8 @@ nav .logo{display:flex;align-items:center;gap:8px;margin-right:auto;font:800 21p
 .shapes button[aria-pressed=true]{background:var(--plum);color:#fff}
 .set{display:flex;align-items:flex-end;gap:clamp(3px,.6vw,8px);height:280px}
 .set i{border-radius:8px 8px 0 0;background:#fff9;transition:height .4s}
-.set i:first-child{background:var(--plum)}
+.set .intro{background:var(--hot)}
+.set .mine{background:var(--plum)}
 
 /* Health */
 .songs{list-style:none;margin:0;padding:0}
@@ -221,13 +222,14 @@ footer .in{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24p
 <section class="band sets" id="sets"><div class="in two">
   <div>
     <h2>Build a whole set from one song</h2>
-    <p>Pick a song to start with, a length from 30 minutes to three hours, and how intense it should get. VibeCheck drafts the rest from your library, and each song mixes into the next.</p>
-    <p>Not quite right? Try other songs. Then save the set as a vibe to reorder, change and export it.</p>
+    <p>Pick a song, a length from 30 minutes to three hours, and a shape. VibeCheck puts your song where its intensity fits, or first if you prefer, and drafts the rest from your library. Each song mixes into the next.</p>
+    <p>It also picks a song to open with. The best ones start with a melody or vocals, and the beat comes in later.</p>
+    <p>Not quite right? Swap the intro, or try other songs. Then save the set as a vibe to reorder, change and export it.</p>
     <div class="shapes" id="shapes" role="group" aria-label="Shape of the set"></div>
   </div>
   <div>
     <div class="set" id="set" role="img"></div>
-    <p class="small">An example, not a real set. Each bar is a song: the wider, the longer, and the taller, the more intense. The dark one is yours.</p>
+    <p class="small">An example, not a real set. Each bar is a song: the wider, the longer, and the taller, the more intense. The dark one is yours, and the bright pink one is the intro.</p>
   </div>
 </div></section>
 
@@ -321,13 +323,15 @@ open build/VibeCheck.app</code></pre>
     <text x="1" y="22">First song</text><text x="559" y="22" text-anchor="end">Second song</text>`
     + bars(0, 44, 100, 'var(--plum)', at => Math.cos(clamp(at) * Math.PI / 2)) + bars(20, 64, 246, 'var(--hot)', at => Math.sin(clamp(at) * Math.PI / 2));
 
-  // The same shapes as the app (SetDraft.swift), from a song at 0.4. Lengths are in minutes, and songs land a little off the shape.
-  const from = .4, high = .95, low = .05, top = .65;
+  // The same shapes as the app (SetDraft.swift), around a song at 0.5, which goes where the shape is as intense as it is.
+  // Lengths are in minutes, and the other songs land a little off the shape.
+  const own = .5, high = .95, low = .05, top = .65;
   const shapes = {
-    'Steady': () => from,
-    'Build to intense': at => from + (high - from) * at,
-    'Wind down to calm': at => from + (low - from) * at,
-    'Build, then ease off': at => at < top ? from + (high - from) * at / top : high + (from - high) * (at - top) / (1 - top),
+    'Steady': { place: 0, at: () => own },
+    'Build to intense': { place: (own - .2) / (high - .2), at: at => .2 + (high - .2) * at },
+    'Wind down to calm': { place: (.85 - own) / (.85 - low), at: at => .85 + (low - .85) * at },
+    'Build, then ease off': { place: top * (own - .25) / (high - .25),
+      at: at => at < top ? .25 + (high - .25) * at / top : high + (.25 - high) * (at - top) / (1 - top) },
   };
   const lengths = [4.6, 3.4, 5.2, 4, 3.6, 6, 4.4, 3.8, 5, 4.2, 3.2, 4.8, 3.9, 4.1];
   const off = [0, .03, -.02, .04, 0, -.03, .02, -.04, .01, .03, -.02, .02, -.03, .01];
@@ -335,12 +339,16 @@ open build/VibeCheck.app</code></pre>
   $('set').innerHTML = lengths.map(l => `<i style="flex:${l} 0 0"></i>`).join('');
   $('shapes').innerHTML = Object.keys(shapes).map(name => `<button type="button">${name}</button>`).join('');
   const draw = name => {
-    let at = 0;
-    lengths.forEach((l, i) => {
-      $('set').children[i].style.height = Math.max(3, (shapes[name](at / total) + off[i]) * 100) + '%';
-      at += l;
+    const shape = shapes[name], starts = lengths.map((_, i) => lengths.slice(0, i).reduce((a, b) => a + b, 0) / total);
+    const away = i => Math.abs(starts[i] - shape.place);
+    // The intro always comes before it.
+    const mine = starts.reduce((best, _, i) => i > 1 && away(i) < away(best) ? i : best, 1);
+    starts.forEach((at, i) => {
+      const bar = $('set').children[i];
+      bar.className = i === mine ? 'mine' : i ? '' : 'intro';
+      bar.style.height = Math.max(3, (i === mine ? own : shape.at(at) + off[i]) * 100) + '%';
     });
-    $('set').setAttribute('aria-label', `Intensity of each song in an example set: ${name.toLowerCase()}`);
+    $('set').setAttribute('aria-label', `Intensity of each song in an example set: ${name.toLowerCase()}. Your song is number ${mine + 1} of ${lengths.length}, after an intro.`);
     for (const b of $('shapes').children) b.setAttribute('aria-pressed', b.textContent === name);
   };
   $('shapes').onclick = e => { const b = e.target.closest('button'); if (b) draw(b.textContent); };
