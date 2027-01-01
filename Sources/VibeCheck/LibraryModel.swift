@@ -765,12 +765,13 @@ final class LibraryModel {
 
     func setMix(_ isMix: Bool, for id: CustomVibe.ID) { changeVibe(id) { $0.isMix = isMix } }
 
-    enum VibeExport { case playlist, package }
-    /// Vibes whose package is being made.
+    enum VibeExport { case playlist, package, rekordbox }
+    /// Vibes whose package or beatgrids are being made.
     private(set) var packaging: Set<CustomVibe.ID> = []
 
     /// Asks where to save a vibe's example songs, as a playlist or together with their files.
     func export(_ vibe: CustomVibe, as kind: VibeExport) {
+        if kind == .rekordbox { return exportToRekordbox(vibe) }
         let panel = NSSavePanel(), isPackage = kind == .package
         panel.title = isPackage ? "Export Vibe as a Package" : "Export Vibe to Playlist"
         panel.prompt = "Export"
@@ -794,6 +795,63 @@ final class LibraryModel {
                 }
             } catch { errorMessage = error.localizedDescription }
         }
+    }
+
+    private func exportToRekordbox(_ vibe: CustomVibe) {
+        let panel = NSSavePanel()
+        panel.title = "Export Vibe to rekordbox XML"
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = vibe.name.replacingOccurrences(of: "[/:]", with: "-", options: .regularExpression) + ".xml"
+        panel.allowedContentTypes = [.xml]
+        panel.canCreateDirectories = true
+        panel.message = "Saves the example songs as a playlist, with a beatgrid that follows the beat for songs whose tempo drifts. That can take a few seconds a song."
+        Task {
+            guard await panel.begin() == .OK, let url = panel.url else { return }
+            packaging.insert(vibe.id)
+            defer { packaging.remove(vibe.id) }
+            let playlist = Playlist(name: vibe.name, songs: vibe.examples.compactMap { tracks[$0] }), preferTags = preferTags
+            do {
+                let export = try await Task.detached(priority: .userInitiated) {
+                    let export = try await RekordboxExport(playlist, preferTags: preferTags)
+                    try export.xml.write(to: url, options: .atomic)
+                    return export
+                }.value
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                exported = .init(export: export)
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// What to say once a vibe was saved for rekordbox.
+    struct RekordboxNotice: Identifiable {
+        let id = UUID()
+        let export: RekordboxExport
+
+        var message: String {
+            let choose = "In rekordbox, choose the file in Preferences > Advanced > Database, under rekordbox xml. "
+            let unread = export.unread.isEmpty ? "" : "\n\nCouldn’t read \(export.unread.map(\.title).formatted(.list(type: .and))) to check for drifting tempo."
+            guard let list = export.driftingName else {
+                return choose + "Then drag the playlist to your own. None of these songs got a beatgrid, so rekordbox’s own will be used." + unread
+            }
+            let names = export.drifting.map(\.title).formatted(.list(type: .and)), one = export.drifting.count == 1
+            return choose + "Then drag the playlist to your own.\n\nThe tempo of \(names) drifts. For \(one ? "its" : "their") new beatgrid\(one ? "" : "s"), open “\(list)”, "
+                + "select the song\(one ? "" : "s") and choose Import To Collection. That may replace cue points you’ve set in \(one ? "it" : "them"), so back up your library first." + unread
+        }
+    }
+    var exported: RekordboxNotice?
+
+    // MARK: Mixes and compilations
+
+    private var ends: [Track.ID: (modified: Date, ends: SongEnds)] = [:]
+
+    func collection(of id: Track.ID) -> SongCollection? { groups.collections[id] }
+
+    /// How the song's file starts and ends. Nil if it can't be read.
+    func ends(of track: Track) async -> SongEnds? {
+        if let known = ends[track.id], known.modified == track.modified { return known.ends }
+        guard let found = try? await SongEnds.find(in: track.url) else { return nil }
+        ends[track.id] = (track.modified, found)
+        return found
     }
 
     // MARK: Wanted

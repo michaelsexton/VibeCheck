@@ -28,6 +28,9 @@ public struct LibraryGroups: Sendable {
     /// Songs by `SongName.key`, in path order.
     public private(set) var bySong: [String: [Track.ID]] = [:]
 
+    /// Songs that are on a mix or compilation.
+    public private(set) var collections: [Track.ID: SongCollection] = [:]
+
     public init() {}
 
     public init(_ tracks: [Track.ID: Track]) async {
@@ -62,6 +65,7 @@ public struct LibraryGroups: Sendable {
         byArtist = groups.mapValues { $0.map(\.id).sorted() }
         self.albums = await albums
         albumsByArtist = Self.byArtist(self.albums)
+        collections = SongCollection.find(in: self.albums)
         self.bySong = await bySong
     }
 

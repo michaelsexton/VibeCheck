@@ -134,6 +134,10 @@ struct MP3Walk {
     private(set) var first: Header
     /// How many frames the file says it has, if it does.
     private(set) var declared: Int?
+    /// What made the file, as it says itself, and how many samples of silence that put before the sound.
+    private(set) var encoder: (name: String, delay: Int)?
+    /// The silence that iTunes noted in the tag, for files that don't say so themselves.
+    private(set) var notedDelay: Int?
     /// What isn't sound or tags, between the first frame and the last.
     private(set) var lostBytes = 0
     /// Zeros after the last frame, as failing drives and unfinished downloads leave them.
@@ -142,7 +146,10 @@ struct MP3Walk {
     /// Nil if the file isn't an MP3.
     init?(_ file: ByteReader) throws {
         var position = 0
-        while let tag = try Self.id3Length(file, at: position) { position += tag }
+        while let tag = try Self.id3Length(file, at: position) {
+            notedDelay = try notedDelay ?? Self.notedDelay(file.bytes(at: position, tag))
+            position += tag
+        }
         // Another format's marks, in which something could pass for a frame.
         let magic = try file.bytes(at: position, 12)
         if magic.starts(with: Array("fLaC".utf8)) || magic.dropFirst(4).starts(with: Array("ftyp".utf8)) || magic.starts(with: Array("RIFF".utf8))
@@ -153,6 +160,7 @@ struct MP3Walk {
         if let frames = try Self.declaredFrames(file, at: position, first) {
             // Such a frame only describes the others.
             if frames > 0 { declared = frames }
+            encoder = try Self.encoder(file, at: position, first)
             position += first.length
         }
         var kbps: Int?
@@ -214,17 +222,42 @@ struct MP3Walk {
         return nil
     }
 
+    /// Where in a frame the sound would start.
+    private static func sideLength(_ header: Header) -> Int { 4 + (header.mpeg1 ? (header.isMono ? 17 : 32) : (header.isMono ? 9 : 17)) }
+
     /// The count of frames in the header that most encoders write into the first; 0 if there is such a header without one.
     private static func declaredFrames(_ file: ByteReader, at position: Int, _ header: Header) throws -> Int? {
         let frame = Array(try file.bytes(at: position, header.length))
         func number(_ at: Int) -> Int { frame.count >= at + 4 ? frame[at..<(at + 4)].reduce(0) { $0 << 8 | Int($1) } : 0 }
         func says(_ text: String, _ at: Int) -> Bool { frame.count >= at + 4 && frame[at..<(at + 4)].elementsEqual(text.utf8) }
-        let usual = 4 + (header.mpeg1 ? (header.isMono ? 17 : 32) : (header.isMono ? 9 : 17))
+        let usual = sideLength(header)
         // Some encoders leave room for a checksum first.
         for side in [usual, usual + 2] where says("Xing", side) || says("Info", side) {
             return number(side + 4) & 1 == 1 ? number(side + 8) : 0
         }
         return says("VBRI", 36) ? number(50) : nil
+    }
+
+    /// What follows the count of frames and the other parts of that header, each of which is only there if it says so.
+    private static func encoder(_ file: ByteReader, at position: Int, _ header: Header) throws -> (name: String, delay: Int)? {
+        let frame = Array(try file.bytes(at: position, header.length))
+        let side = sideLength(header)
+        guard let start = [side, side + 2].first(where: { at in
+            guard frame.count >= at + 8 else { return false }
+            let name = frame[at..<at + 4]
+            return name.elementsEqual("Xing".utf8) || name.elementsEqual("Info".utf8)
+        }) else { return nil }
+        let parts = frame[start + 7], lengths: [(UInt8, Int)] = [(1, 4), (2, 4), (4, 100), (8, 4)]
+        var at = start + 8
+        for (part, length) in lengths where parts & part != 0 { at += length }
+        guard frame.count >= at + 24, frame[at] != 0 else { return nil }
+        return (String(decoding: frame[at..<at + 9].prefix { $0 > 32 && $0 < 127 }, as: UTF8.self), Int(frame[at + 21]) << 4 | Int(frame[at + 22]) >> 4)
+    }
+
+    private static func notedDelay(_ tag: ArraySlice<UInt8>) -> Int? {
+        guard let found = Data(tag).range(of: Data("iTunSMPB\0 ".utf8)) else { return nil }
+        let fields = String(decoding: Data(tag)[found.upperBound...].prefix(40), as: UTF8.self).split(separator: " ")
+        return fields.count > 1 ? Int(fields[1], radix: 16) : nil
     }
 
     private static func id3Length(_ file: ByteReader, at position: Int) throws -> Int? {

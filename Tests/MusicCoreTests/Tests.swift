@@ -118,6 +118,43 @@ func detectsTempo(bpm: Double) throws {
     #expect(wavering.opening == nil && wavering.ending == nil)
 }
 
+/// A drum loop at a tempo that changes with time, with the chord changing on the first beat of each bar.
+private func played(seconds: Double, _ bpm: (Double) -> Double) -> (samples: [Float], beats: [Double]) {
+    let rate = 22050.0
+    var samples = [Float](repeating: 0, count: Int(seconds * rate)), beats: [Double] = [], time = 0.3
+    srand48(3)
+    while time < seconds - 1 {
+        let length = 60 / bpm(time), chord = [[57, 60, 64], [62, 65, 69], [64, 67, 71], [55, 59, 62]][beats.count / 4 % 4]
+        for i in 0..<Int(length * rate) {
+            let t = Double(i) / rate, half = t - length / 2
+            var value = sin(2 * .pi * 55 * t) * exp(-t * 20) + (drand48() - 0.5) * exp(-t * 90)
+            if half > 0 { value += (drand48() - 0.5) * 0.3 * exp(-half * 120) }
+            for pitch in chord { value += 0.06 * sin(2 * .pi * 440 * pow(2, Double(pitch - 69) / 12) * (time + t)) }
+            samples[Int(time * rate) + i] = Float(value)
+        }
+        beats.append(time)
+        time += length
+    }
+    return (samples, beats)
+}
+
+@Test func followsTheBeatsOfADriftingSong() throws {
+    // From 122 up to 127 BPM on the way, like a band that speeds up.
+    let (samples, beats) = played(seconds: 100) { 122 + 5 * min(1, max(0, ($0 - 30) / 30)) }
+    let leveled = try #require(AudioAnalyzer.leveled(samples)), found = try #require(Beats(leveled, bpm: 126))
+    #expect(found.drift > BeatGrid.tolerance && found.clarity > BeatGrid.clarity && found.evenness < BeatGrid.evenness)
+    let grid = try #require(found.grid(leveled))
+    for bar in grid.bars {
+        let nearest = try #require(beats.indices.min { abs(beats[$0] - bar.start) < abs(beats[$1] - bar.start) })
+        #expect(abs(beats[nearest] - bar.start) < 0.015 && nearest % 4 == 0)
+    }
+    #expect(grid.bars.count >= beats.count / 4 - 2 && abs(grid.bars[3].bpm - 122) < 0.7 && abs(grid.bars[grid.bars.count - 4].bpm - 127) < 0.7)
+
+    // Where an even grid fits, there is nothing to follow.
+    let steady = try #require(AudioAnalyzer.leveled(played(seconds: 100) { _ in 124 }.samples)), even = try #require(Beats(steady, bpm: 124))
+    #expect(even.drift < BeatGrid.tolerance && even.evenness > 0.9)
+}
+
 @Test func silenceAndShortClipsAreHandled() throws {
     #expect(try AudioAnalyzer.analyze(samples: .init(repeating: 0, count: 22050 * 10)).bpm == nil)
     #expect(throws: AnalysisError.self) { try AudioAnalyzer.analyze(samples: .init(repeating: 0, count: 100)) }
@@ -470,6 +507,81 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(try files.attributesOfItem(atPath: inside.appending(path: names[0]).path)[.type] as? FileAttributeType == .typeRegular)
     #expect(throws: Playlist.NoFiles.self) { try Playlist(name: "x", songs: [gone]).writePackage(to: package) }
     #expect(Playlist.fileName("...", orElse: "Vibe") == "Vibe")
+}
+
+@Test func rekordboxExport() async throws {
+    var songs = [track("/Müsic/A & B/100% #1.mp3", bpm: 126.6, key: "Bm"), track("/m/2.flac", bpm: 120, key: "F#"), track("/m/gone.mp3", bpm: nil, key: nil)]
+    (songs[0].title, songs[0].artist, songs[0].album) = ("\"Ra\" <&> ♥\u{1}", "Röyksopp", "x")
+    songs[0].format = AudioFormat(codec: .mp3, kbps: 320, sampleRate: 48000)
+    let grid = BeatGrid(bars: [.init(start: 0.552, bpm: 123.731), .init(start: 2.4914, bpm: 123.39)], bpm: 125.74)
+    let list = Playlist(name: "My <vibe>", songs: songs + [songs[0]])
+    let export = RekordboxExport(list, grids: [songs[0].id: grid], preferTags: false)
+    let root = try #require(try XMLDocument(data: export.xml).rootElement())
+    func value(_ node: XMLElement, _ name: String) -> String? { node.attribute(forName: name)?.stringValue }
+    let tracks = try #require(root.elements(forName: "COLLECTION").first).elements(forName: "TRACK")
+    #expect(tracks.count == 3 && value(tracks[0], "Name") == "\"Ra\" <&> ♥ " && value(tracks[0], "Kind") == "MP3 File")
+    #expect(value(tracks[0], "Location") == "file://localhost/M%C3%BCsic/A%20%26%20B/100%25%20%231.mp3")
+    #expect(value(tracks[0], "AverageBpm") == "125.74" && value(tracks[1], "AverageBpm") == "120.00" && value(tracks[2], "AverageBpm") == nil)
+    #expect(value(tracks[0], "Tonality") == "Bm" && value(tracks[1], "Tonality") == "F#" && value(tracks[0], "SampleRate") == "48000")
+    let tempos = tracks[0].elements(forName: "TEMPO")
+    #expect(tempos.map { value($0, "Inizio") } == ["0.552", "2.491"] && tempos.map { value($0, "Bpm") } == ["123.73", "123.39"])
+    // Only what drifts has a grid, and a playlist of its own, as importing over songs replaces what was set for them.
+    #expect(tracks[1].childCount == 0 && export.drifting == [songs[0]] && export.driftingName == "My <vibe> (drifting tempo)")
+    let lists = try root.nodes(forXPath: "PLAYLISTS/NODE/NODE").compactMap { $0 as? XMLElement }
+    #expect(lists.map { value($0, "Name") } == ["My <vibe>", "My <vibe> (drifting tempo)"] && lists.map { value($0, "Entries") } == ["4", "1"])
+    #expect(lists[0].elements(forName: "TRACK").map { value($0, "Key") } == ["1", "2", "3", "1"])
+
+    // Without a file to listen to, the song is still in the list.
+    songs[2].detectedBPM = 100
+    let unread = try await RekordboxExport(Playlist(name: "x", songs: [songs[2]]), preferTags: false)
+    #expect(unread.unread == [songs[2]] && unread.driftingName == nil && String(decoding: unread.xml, as: UTF8.self).contains("/m/gone.mp3"))
+}
+
+/// rekordbox keeps the silence at the start of MP3s, which differs by what made them.
+@Test func rekordboxTime() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp3")
+    defer { try? FileManager.default.removeItem(at: url) }
+    func offset(_ encoder: String?, tag: [UInt8] = []) throws -> Double? {
+        var bytes = mp3(50, declaring: encoder == nil ? nil : 50)
+        if let encoder {
+            // After the count of frames, which is the only part this header has.
+            let at = 4 + 32 + 12
+            bytes.replaceSubrange(at..<at + 9, with: Array(encoder.padding(toLength: 9, withPad: " ", startingAt: 0).utf8))
+            bytes.replaceSubrange(at + 21..<at + 24, with: [0x24, 0x05, 0x10])
+        }
+        try Data(tag + bytes).write(to: url)
+        return try RekordboxExport.offset(url)
+    }
+    let none = try #require(try offset(nil)), lame = try #require(try offset("LAME3.98r")), other = try #require(try offset("Lavc60.3"))
+    #expect(abs(none - 0.012) < 0.001 && abs(lame - 0.0512) < 0.001 && abs(other - 0.0251) < 0.001)
+    let note = Array("iTunSMPB\0 00000000 00000210 000008C4".utf8)
+    let noted = try #require(try offset(nil, tag: Array("ID3".utf8) + [3, 0, 0, 0, 0, 0, UInt8(note.count)] + note))
+    #expect(abs(noted - 0.024) < 0.001)
+}
+
+@Test func mixesAndCompilations() async {
+    func album(_ title: String, _ owner: String?, _ artists: [String]) -> [Track] {
+        artists.enumerated().map { i, artist in
+            var song = track("/\(title)/\(i)", bpm: nil, key: nil)
+            (song.album, song.albumArtist, song.artist) = (title, owner, artist)
+            return song
+        }
+    }
+    let many = ["Skream", "Benga", "Burial", "Digital Mystikz", "Loefah", "Kode9 feat. The Spaceape", "Plastician"]
+    var odd = album("Singles", "Air", ["Air"])
+    odd[0].title = "La Femme (Mixed)"
+    let songs = album("Nightlife", "Andy C", many) + album("DJ\u{2010}Kicks", "Erlend Øye", ["Erlend Øye"]) + album("Soundtrack", "Various Artists", many)
+        + album("Duets", "Ella", many.map { "Ella & \($0)" }) + album("Two", "X", ["Y", "Z", "Y", "Z", "Y", "Z"]) + odd
+    let found = await LibraryGroups(Dictionary(uniqueKeysWithValues: songs.map { ($0.path, $0) })).collections
+    #expect(found["/Nightlife/0"] == .mix && found["/DJ\u{2010}Kicks/0"] == .mix && found["/Singles/0"] == .mix && found["/Soundtrack/3"] == .compilation)
+    #expect(found["/Duets/0"] == nil && found["/Two/0"] == nil)
+
+    let tone = (0..<22050 * 8).map { Float(sin(Double($0) * 0.1)) }
+    let faded = tone.enumerated().map { $1 * Float(min(1, Double(tone.count - $0) / 22050 / 4)) }
+    let cut = SongEnds(start: tone, end: tone), whole = SongEnds(start: tone, end: faded)
+    #expect(cut.isCut && cut.startsLoud && !whole.isCut)
+    #expect(SongCollection.mix.label(cut) == "From a DJ mix, no clean start or end" && SongCollection.mix.label(whole) == "From a DJ mix or compilation")
+    #expect(SongCollection.compilation.label(nil) == "From a compilation" && !SongEnds(start: [], end: []).isCut)
 }
 
 @Test func vibeMix() {

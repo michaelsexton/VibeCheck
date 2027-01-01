@@ -279,6 +279,8 @@ struct SongRow: View {
     /// How its genre compares.
     var genre: GenreMatch?
     let tempo: String?
+    /// Whether to say so if it's from a mix or compilation.
+    var showsCollection = false
     /// Nil in lists that open songs with a double-click instead.
     var open: (() -> Void)?
     let play: () -> Void
@@ -302,6 +304,7 @@ struct SongRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title).lineLimit(1)
                 Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if showsCollection { CollectionNote(track: track) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {

@@ -28,9 +28,9 @@ struct VibeDetail: View {
                 Spacer()
                 Toggle("VibeMix", isOn: Binding(get: { isMix }, set: { library.setMix($0, for: vibe.id) })).toggleStyle(.switch)
                     .help("Picks songs that lead into the first example, from each to the next and on from the last, by tempo, key, vibe and genre")
-                if library.packaging.contains(vibe.id) { ProgressView().controlSize(.small).help("Making the package…").accessibilityLabel("Making the package") }
+                if library.packaging.contains(vibe.id) { ProgressView().controlSize(.small).help("Exporting…").accessibilityLabel("Exporting") }
                 ExportVibeMenu(vibe: vibe, library: library).fixedSize()
-                    .help("Saves the example songs as a playlist, or as a zip with their files")
+                    .help("Saves the example songs as a playlist, for rekordbox with beatgrids, or as a zip with their files")
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
@@ -228,7 +228,7 @@ struct VibeDetail: View {
         HStack(spacing: 12) {
             SongRow(track: step.track, preferTags: library.preferTags, playing: player.track?.id == step.id && player.isPlaying,
                     note: step.match.relation.label, starts: edges(step), vibe: library.vibes.comparison(of: step.id, with: neighbor.id),
-                    genre: step.genre, tempo: step.match.tempoLabel, play: { player.toggle(step.track, in: songs) })
+                    genre: step.genre, tempo: step.match.tempoLabel, showsCollection: true, play: { player.toggle(step.track, in: songs) })
             TransitionButton(from: isBefore ? step.track : neighbor, to: isBefore ? neighbor : step.track, preferTags: library.preferTags, player: player)
             Button { swap(step.id) } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.title3) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(isPicking || unswappable.contains(step.id))
@@ -256,7 +256,7 @@ struct VibeDetail: View {
 
     private func row(_ track: Track, after previous: Track? = nil, isSuggestion: Bool = false, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
-            SongListRow(track: track, showArtist: true, preferTags: library.preferTags,
+            SongListRow(track: track, showArtist: true, showsCollection: isSuggestion, preferTags: library.preferTags,
                         playing: player.track?.id == track.id && player.isPlaying) {
                 player.toggle(track, in: songs)
             }
@@ -265,6 +265,23 @@ struct VibeDetail: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary).help(label).accessibilityLabel("\(label): \(track.title)")
         }
         .tag(track.id)
+    }
+}
+
+/// Says that a song is from a mix or compilation, where it may have been cut from what came before and after it.
+struct CollectionNote: View {
+    @Environment(LibraryModel.self) private var library
+    let track: Track
+    @State private var ends: SongEnds?
+
+    var body: some View {
+        if let collection = library.collection(of: track.id) {
+            let isCut = ends?.isCut == true
+            Label(collection.label(ends), systemImage: isCut ? "scissors" : "square.stack")
+                .font(.caption).foregroundStyle(isCut ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)).lineLimit(1)
+                .help("On “\(track.album ?? "")”. " + (isCut ? "It stops at full volume, so it may be hard to mix out of. " : "") + "This doesn’t affect how songs are picked.")
+                .task(id: track) { ends = await library.ends(of: track) }
+        }
     }
 }
 
@@ -318,6 +335,7 @@ struct ExportVibeMenu: View {
     var body: some View {
         Menu("Export") {
             Button("Export Vibe to Playlist…") { library.export(vibe, as: .playlist) }
+            Button("Export Vibe to rekordbox XML…") { library.export(vibe, as: .rekordbox) }.disabled(library.packaging.contains(vibe.id))
             Button("Export Vibe as a Package…") { library.export(vibe, as: .package) }.disabled(library.packaging.contains(vibe.id))
         }
         .disabled(!vibe.examples.contains { library.track($0) != nil })
@@ -385,6 +403,8 @@ struct SongListRow: View {
     /// Shown before the title, or nil to leave no room for one.
     var number: String?
     let showArtist: Bool
+    /// Whether to say so if it's from a mix or compilation.
+    var showsCollection = false
     let preferTags: Bool
     let playing: Bool
     let play: () -> Void
@@ -400,6 +420,7 @@ struct SongListRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title).lineLimit(1)
                 if showArtist { Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if showsCollection { CollectionNote(track: track) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             BPMCell(track: track, preferTags: preferTags).frame(width: 56, alignment: .leading)

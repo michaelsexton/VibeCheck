@@ -226,6 +226,9 @@ struct ContentView: View {
         .alert("Something went wrong", isPresented: Binding(
             get: { library.errorMessage != nil }, set: { if !$0 { library.errorMessage = nil } }
         )) {} message: { Text(library.errorMessage ?? "") }
+        .alert("Exported for rekordbox", isPresented: Binding(
+            get: { library.exported != nil }, set: { if !$0 { library.exported = nil } }
+        ), presenting: library.exported) { _ in Button("OK", role: .cancel) {} } message: { Text($0.message) }
         .alert(library.checkReport?.title ?? "", isPresented: Binding(
             get: { library.checkReport != nil }, set: { if !$0 { library.checkReport = nil } }
         ), presenting: library.checkReport) { report in

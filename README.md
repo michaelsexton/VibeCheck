@@ -161,6 +161,19 @@ Export Vibe to Playlist writes an M3U that points to the files where they are no
 Playlist. Export Vibe as a Package writes a zip with a copy of each song and an M3U that finds them wherever the folder is put. In there,
 files are numbered and named in plain letters, so that any system can read them; their tags stay as they are.
 
+Export Vibe to rekordbox XML writes the examples as a playlist that can also say where the beats are. rekordbox lays one even grid over a song, which
+bands without a click soon leave. So every beat of each song is followed, and those that get more than 30 ms from an even grid get a grid
+with a tempo for each bar, and are listed again in a second playlist, "(drifting tempo)". The others have none, so that rekordbox's own is used. Choose
+the file in rekordbox under Preferences > Advanced > Database > rekordbox xml, then drag in the playlist. For the songs in the second one, choose Import To
+Collection; this may replace their cue points. Of 98 songs with a grid in rekordbox, four got a new one, and so did about half of 40 that start or end at a tempo of
+their own. Songs are left alone if the beat isn't clear, or if an even grid hits the drums 60% as well. Which beat starts the bar
+was the same as in rekordbox for about two in three songs, so it may have to be moved there. rekordbox keeps the silence at the start of MP3s, 12 to 51 ms depending on
+what made them, which is added. What it does with M4A files isn't known, so those don't get a grid.
+
+Suggestions on a vibe's page say if a song is on a DJ mix or compilation, where it may have been cut from what is around it. A mix is an album filed under
+one name with at least six artists, most of them others, or one that says so in its title. The note also says if the file stops at full volume: on such albums
+about two in three songs do, on other compilations one in six and on other albums one in twenty. This doesn't change which songs are picked.
+
 CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAION's
 `larger_clap_music_and_speech`, under the Apache 2.0 licence in `Models/LICENSE`.
 
