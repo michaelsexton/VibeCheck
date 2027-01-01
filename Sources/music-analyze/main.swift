@@ -36,6 +36,15 @@ if arguments.count == 2, arguments[0] == "--benchmark" {
             print("\(format)\t\(report.damage.map { "\($0.kind.rawValue) \($0.seconds.map { String(format: "%.1f s", $0) } ?? "")" } ?? "ok")\t\(path)")
         } catch { print("unreadable\t\(error.localizedDescription)\t\(path)") }
     }
+} else if arguments.count >= 2, arguments[0] == "--intro" {
+    for path in arguments.dropFirst() {
+        do {
+            guard let intro = try await IntroFinder.intro(in: URL(fileURLWithPath: path)) else { print("unclear\t\(path)"); continue }
+            let heard = [intro.hasVocals ? "vocals" : nil, intro.hasMelody ? "melody" : nil].compactMap { $0 }
+            print(String(format: "from %.1f s, beat %@, level %.2f, appeal %.2f", intro.start, intro.beat.map { String(format: "%.0f s", $0) } ?? "none", intro.level, intro.appeal)
+                + "\t\(heard.joined(separator: ", "))\t\(path)")
+        } catch { print("unreadable\t\(error.localizedDescription)\t\(path)") }
+    }
 } else if arguments.count == 4, arguments[0] == "--transition" {
     let (from, to) = (URL(fileURLWithPath: arguments[1]), URL(fileURLWithPath: arguments[2]))
     let a = try await AudioAnalyzer.analyze(url: from), b = try await AudioAnalyzer.analyze(url: to)
@@ -45,7 +54,7 @@ if arguments.count == 2, arguments[0] == "--benchmark" {
     print(String(format: "%.1f to %.1f BPM, speed %.4f (from %.4f), from %.2f s, in at %.2f s for %.1f s, second from %.2f s, fit %.2f",
                  bpm, other, transition.speed, bpm / other, transition.start, transition.lead, transition.overlap, transition.entry, transition.fit))
 } else if arguments.isEmpty {
-    print("usage: music-analyze <audio files…>\n       music-analyze --benchmark <manifest.json>\n       music-analyze --similar <artist>\n       music-analyze --similar-songs <artist> <title>\n       music-analyze --vibe <Models folder> <audio files…>\n       music-analyze --inspect <audio files…>\n       music-analyze --transition <first song> <second song> <output.wav>")
+    print("usage: music-analyze <audio files…>\n       music-analyze --benchmark <manifest.json>\n       music-analyze --similar <artist>\n       music-analyze --similar-songs <artist> <title>\n       music-analyze --vibe <Models folder> <audio files…>\n       music-analyze --inspect <audio files…>\n       music-analyze --intro <audio files…>\n       music-analyze --transition <first song> <second song> <output.wav>")
 } else {
     for path in arguments {
         let name = URL(fileURLWithPath: path).lastPathComponent

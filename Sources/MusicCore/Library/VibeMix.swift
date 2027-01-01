@@ -54,7 +54,7 @@ public struct VibeMix: Sendable {
     public init() {}
 
     /// Edits and intros make poor bridges, and so do whole mixes.
-    private static let usefulLengths = 90.0...900.0
+    private static let usefulLengths = IntroFinder.lengths
     /// How many more songs than strictly needed a gap may take, if there is no shorter way.
     private static let spare = 3
     /// How many unfinished ways across a gap are followed at once.
@@ -432,21 +432,41 @@ public struct VibeMix: Sendable {
             return off / 1000 + 5 * max(0, off - MixMatch.tempoRange)
         }
 
+        /// Songs by the key they end in, slowest first. Only needed to work backwards.
+        private lazy var byLastKey: [[Int]] = {
+            var found: [[Int]] = Array(repeating: [], count: 24)
+            for (i, song) in songs.enumerated() { found[song.ends.end.key.rawValue].append(i) }
+            return found.map { $0.sorted { (songs[$0].ends.end.bpm, $0) < (songs[$1].ends.end.bpm, $1) } }
+        }()
+
+        /// Songs that one that starts like this can be mixed in after.
+        func choices(before start: (bpm: Double, key: MusicalKey)) -> [(KeyRelation, ArraySlice<Int>)] {
+            let slowest = start.bpm / (1 + MixMatch.tempoRange) - 1e-9, fastest = start.bpm / (1 - MixMatch.tempoRange) + 1e-9
+            return byLastKey.indices.compactMap { number in
+                guard let key = MusicalKey(rawValue: number), let relation = KeyRelation(from: key, to: start.key) else { return nil }
+                return (relation, Self.part(of: byLastKey[number], from: slowest, to: fastest) { self.songs[$0].ends.end.bpm })
+            }
+        }
+
+        /// The part of a list, slowest first, that is between two tempos.
+        private static func part(of all: [Int], from slowest: Double, to fastest: Double, bpm: (Int) -> Double) -> ArraySlice<Int> {
+            func first(_ isPast: (Double) -> Bool) -> Int {
+                var low = 0, high = all.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if isPast(bpm(all[middle])) { high = middle } else { low = middle + 1 }
+                }
+                return low
+            }
+            return all[first { $0 >= slowest }..<first { $0 > fastest }]
+        }
+
         /// Songs that can be mixed in after one that ends like this.
         func choices(after end: (bpm: Double, key: MusicalKey)) -> [(KeyRelation, ArraySlice<Int>)] {
             let slowest = end.bpm * (1 - MixMatch.tempoRange) - 1e-9, fastest = end.bpm * (1 + MixMatch.tempoRange) + 1e-9
             return byKey.indices.compactMap { number in
                 guard let key = MusicalKey(rawValue: number), let relation = KeyRelation(from: end.key, to: key) else { return nil }
-                let all = byKey[number]
-                func first(_ isPast: (Double) -> Bool) -> Int {
-                    var low = 0, high = all.count
-                    while low < high {
-                        let middle = (low + high) / 2
-                        if isPast(songs[all[middle]].ends.start.bpm) { high = middle } else { low = middle + 1 }
-                    }
-                    return low
-                }
-                return (relation, all[first { $0 >= slowest }..<first { $0 > fastest }])
+                return (relation, Self.part(of: byKey[number], from: slowest, to: fastest) { self.songs[$0].ends.start.bpm })
             }
         }
     }

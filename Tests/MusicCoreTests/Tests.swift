@@ -799,6 +799,87 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(SetDraft(from: track("x", bpm: nil, key: nil), seconds: 60, shape: .steady, library: library, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true) == nil)
 }
 
+@Test func setsAroundASong() {
+    var library: [Track] = [], vectors = VibeVectors()
+    for bpm in stride(from: 90.0, through: 130, by: 2) {
+        for key in 0..<24 {
+            var song = track("\(Int(bpm)) \(key)", bpm: bpm, key: MusicalKey(rawValue: key)!.camelot)
+            (song.title, song.artist, song.duration) = (song.path, song.path, 240)
+            let angle = Float((library.count * 37) % 504) / 504 * .pi
+            vectors.append(song.id, [cos(angle), sin(angle)])
+            // One in four has the beat come in late.
+            song.intro = SongIntro(start: 0, beat: library.count % 4 == 0 ? 30 : 0, hasVocals: false, hasMelody: true, level: 0.5)
+            library.append(song)
+        }
+    }
+    let vibes = VibeIndex(vectors, scales: ["intense": [[-1, 0]]])
+    func intensity(_ song: Track) -> Double { vibes.place(of: song.id, on: .intense)! }
+    func seed(_ wanted: Double) -> Track { library.filter { $0.detectedBPM == 110 && !$0.intro!.isBeatless }.min { abs(intensity($0) - wanted) < abs(intensity($1) - wanted) }! }
+    func draft(_ seed: Track, _ shape: SetDraft.Shape, skipping: Set<Track.ID> = [], mixes: Set<Track.ID> = [], _ songs: [Track]? = nil) -> SetDraft {
+        SetDraft(from: seed, seconds: 3600, shape: shape, placement: .best, library: songs ?? library, skipping: skipping, mixes: mixes, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true)!
+    }
+    for shape in SetDraft.Shape.allCases {
+        let middle = seed(0.55), set = draft(middle, shape), songs = set.songs
+        #expect(set.isComplete && abs(set.duration - 3600) <= 480 && songs.contains(middle) && Set(songs.map(\.id)).count == songs.count)
+        #expect(zip(songs, songs.dropFirst()).allSatisfy { MixMatch.find(for: $0, in: [$1], preferTags: true, includeHalfAndDouble: false).count == 1 })
+        #expect(set.steps.map(\.id) == songs.dropFirst().map(\.id) && set.hasIntro && songs[0].intro!.isBeatless && songs[0] != middle)
+    }
+    // A song goes where the shape is as intense as it is.
+    let calm = draft(seed(0.3), .build), busy = draft(seed(0.9), .build)
+    #expect(calm.secondsBefore < 1200 && busy.secondsBefore > 2400 && draft(seed(0.9), .windDown).secondsBefore < 600)
+    #expect(SetDraft.Shape.peak.place(of: 0.95, from: 0.25) == 0.65 && SetDraft.Shape.steady.place(of: 0.5, from: 0.5) == 0 && SetDraft.Shape.build.place(of: 1, from: 0.2) == 1)
+    // One that opens well stays first if that's where it belongs, but not if it's from the middle of a mix.
+    var opener = seed(0.1)
+    opener.intro?.beat = 30
+    let own = library.map { $0.id == opener.id ? opener : $0 }
+    #expect(draft(opener, .build, own).songs[0] == opener && !draft(opener, .build, own).hasIntro && draft(opener, .build, mixes: [opener.id], own).songs[0] != opener)
+    // Songs from mixes aren't used to open with, but can still come later.
+    let mixed = draft(seed(0.55), .build, mixes: [draft(seed(0.55), .build).songs[0].id])
+    #expect(mixed.songs[0] != draft(seed(0.55), .build).songs[0])
+    // Another intro changes only the first song, and starts over after the last one.
+    func swap(_ set: SetDraft, _ skipping: Set<Track.ID>, _ songs: [Track]? = nil) -> (draft: SetDraft, startedOver: Bool)? {
+        set.swappingIntro(shape: .build, library: songs ?? library, skipping: skipping, mixes: [], vibes: vibes, songsByArtist: { _ in [] }, preferTags: true)
+    }
+    let swapped = swap(calm, [calm.songs[0].id])!
+    #expect(swapped.draft.songs[0] != calm.songs[0] && swapped.draft.songs.dropFirst() == calm.songs.dropFirst() && !swapped.startedOver)
+    #expect(swapped.draft.steps.count == calm.steps.count && swap(calm, Set(library.map(\.id)))?.startedOver == true && swap(calm, [], calm.songs) == nil)
+    // Nothing that mixes into it leaves it first.
+    #expect(draft(calm.seed, .build, [calm.seed]).songs == [calm.seed])
+}
+
+@Test func intros() throws {
+    let rate = IntroFinder.sampleRate
+    /// A chord, then a kick and a hat every half second.
+    func song(beatFrom beat: Double, quiet: Double = 1) -> [Float] {
+        (0..<Int(60 * rate)).map { i in
+            let time = Double(i) / rate
+            guard time >= quiet else { return 0 }
+            var value = 0.1 * (sin(2 * .pi * 440 * time) + sin(2 * .pi * 554 * time))
+            if time >= beat {
+                let since = time.truncatingRemainder(dividingBy: 0.5)
+                value += exp(-since * 20) * (0.6 * sin(2 * .pi * 55 * since) + 0.2 * sin(2 * .pi * 9000 * since))
+            }
+            return Float(value)
+        }
+    }
+    let melody = Array(repeating: IntroFinder.Moment(melody: 0.9), count: 30)
+    let late = try #require(IntroFinder.find(song(beatFrom: 24), listen: { _ in melody }))
+    #expect(late.beat == 24 && abs(late.start - 1) <= 0.1 && late.hasMelody && !late.hasVocals && late.isBeatless && late.level < 0.9 && late.appeal > 0.8)
+    let early = try #require(IntroFinder.find(song(beatFrom: 0, quiet: 0), listen: { _ in melody }))
+    #expect(early.beat == 0 && !early.isBeatless && early.appeal < 0.2)
+    // Drums that are heard count even if they're too soft to measure.
+    var drums = melody
+    for i in 5..<30 { drums[i].drums = 0.8 }
+    #expect(IntroFinder.find(song(beatFrom: 24), listen: { _ in drums })?.beat == 10)
+    #expect(IntroFinder.find([Float](repeating: 0, count: Int(60 * rate)), listen: { _ in melody }) == nil && IntroFinder.find([], listen: { _ in [] }) == nil)
+    // What is sung or played makes it better, and too long a wait makes it worse.
+    func appeal(_ beat: Double?, _ melody: Bool = true) -> Double { SongIntro(start: 0, beat: beat, hasVocals: false, hasMelody: melody, level: 0.5).appeal }
+    #expect(appeal(30) > appeal(30, false) && appeal(30) > appeal(110) && appeal(110) > appeal(0) && appeal(30) > appeal(nil) && appeal(nil) > appeal(0))
+    // Every sound asked for is one the classifier knows.
+    let known = try Set(SNClassifySoundRequest(classifierIdentifier: .version1).knownClassifications)
+    #expect(AppleInstrumentClassifier.drums.union(AppleInstrumentClassifier.melody).subtracting(known) == [])
+}
+
 @Test func songFilter() {
     func song(_ bpm: Double?, _ key: String?, _ instruments: [Instrument]?) -> Track {
         var song = track("song", bpm: bpm, key: key)
@@ -1009,7 +1090,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     let damaged = try await checker.check(url, Set(SongChecker.Job.allCases))
     damaged.apply(to: &song)
     #expect(!damaged.isComplete && !song.needsAnalysis && !song.needsInstruments && song.needsVibe && song.analysisError != nil)
-    #expect(damaged.failed == [.analysis, .instruments] && damaged.reason?.hasPrefix("The file may be damaged") == true)
+    #expect(damaged.failed == [.analysis, .instruments, .intro] && damaged.reason?.hasPrefix("The file may be damaged") == true)
     // A file that is out of reach is tried again.
     try FileManager.default.removeItem(at: url)
     var missing = track(url.path, bpm: nil, key: nil)
@@ -1034,7 +1115,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // Several are grouped by reason, most first, without listing them all.
     report.failures += (1...7).map { .init(song: song("Song \($0)"), reason: "The drive “media” isn’t connected", missing: Set(SongChecker.Job.allCases)) }
     #expect(report.title == "8 songs couldn’t be fully checked" && report.onlySong == nil)
-    #expect(report.message == "The drive “media” isn’t connected (no BPM, key, instruments, vibe, or genre):\n" + (1...5).map { "“Song \($0)” by Artist\n" }.joined()
+    #expect(report.message == "The drive “media” isn’t connected (no BPM, key, instruments, vibe, genre, or intro):\n" + (1...5).map { "“Song \($0)” by Artist\n" }.joined()
         + "and 2 more\n\nThe song is silent (no vibe):\n“Quiet” by Artist")
 }
 
@@ -1042,7 +1123,8 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     /// `done` is the version that each job last ran at.
     func song(_ path: String, artist: String, played: Double? = nil, done: (analysis: Int, instruments: Int, vibe: Int)? = nil) -> Track {
         var song = track(path, bpm: 100, key: "8A")
-        song.artist = artist
+        (song.artist, song.duration) = (artist, 240)
+        song.introVersion = done.map { $0.analysis == 0 ? 0 : IntroFinder.version }
         song.lastPlayed = played.map(Date.init(timeIntervalSince1970:))
         song.analysisVersion = done?.analysis
         song.instrumentsVersion = done?.instruments
@@ -1064,10 +1146,18 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // Leaving out unplayed songs still finds every song's BPM, key and instruments.
     let fewer = IdleQueue.items(songs, examples: ["example"], hearsVibes: true, hearsGenres: true, hearsUnplayed: false)
     #expect(fewer.map(\.song) == items.map(\.song) && fewer.prefix(5) == items.prefix(5))
-    #expect(fewer.suffix(2).allSatisfy { $0.jobs == [.analysis, .instruments] })
+    #expect(fewer.suffix(2).allSatisfy { $0.jobs == [.analysis, .instruments, .intro] })
     // Without the model, a song that only lacks a vibe has nothing left to do.
     #expect(!IdleQueue.items(songs, examples: [], hearsVibes: false, hearsGenres: true, hearsUnplayed: true).contains { $0.song == "unheard" || $0.jobs.contains(.vibe) })
     #expect(IdleQueue.items([songs[6]], examples: [], hearsVibes: true, hearsGenres: true, hearsUnplayed: true).isEmpty)
+
+    // Once everything else is done, only the intro is left, unless the song is too short for a set.
+    var opener = songs[6]
+    opener.introVersion = nil
+    func jobs(_ song: Track) -> [Set<SongChecker.Job>] { IdleQueue.items([song], examples: [], hearsVibes: true, hearsGenres: true, hearsUnplayed: true).map(\.jobs) }
+    #expect(jobs(opener) == [[.intro]])
+    opener.duration = 60
+    #expect(jobs(opener).isEmpty)
 
     // Songs are listened to for their genre whatever their tag says, but not without that model.
     var tagged = songs[6]

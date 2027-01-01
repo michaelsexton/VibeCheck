@@ -50,6 +50,7 @@ public struct CheckReport: Sendable {
             case .instruments: ["instruments"]
             case .vibe: ["vibe"]
             case .genre: ["genre"]
+            case .intro: ["intro"]
             }
         }.formatted(.list(type: or ? .or : .and).locale(Locale(identifier: "en_US")))
     }

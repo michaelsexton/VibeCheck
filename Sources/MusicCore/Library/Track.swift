@@ -38,6 +38,11 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     /// The finder version that last processed this file, 0 if the file has changed since, or nil if still pending.
     public var instrumentsVersion: Int?
 
+    /// How it begins. Nil if that isn't known or couldn't be told.
+    public var intro: SongIntro?
+    /// The finder version that last processed this file, 0 if the file has changed since, or nil if still pending.
+    public var introVersion: Int?
+
     /// What the song sounds like, best first. Its genre tag usually goes before this; see `goesBySound`.
     public var styles: [StyleGuess]?
     /// The listener version that last guessed this file's genre, 0 if the file has changed since, or nil if none has.
@@ -80,6 +85,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     public var needsAnalysis: Bool { analysisVersion != AudioAnalyzer.version }
     public var needsVibe: Bool { vibeVersion != VibeListener.version }
     public var needsInstruments: Bool { instrumentsVersion != InstrumentFinder.version }
+    /// Only songs that could be in a set do.
+    public var needsIntro: Bool { introVersion != IntroFinder.version && IntroFinder.lengths.contains(duration) }
 
     /// Takes over what the user did to an earlier version of the same file.
     public mutating func keepHistory(from old: Track) {
@@ -98,6 +105,8 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
         vibeVersion = old.vibeVersion.map { _ in 0 }
         instruments = old.instruments
         instrumentsVersion = old.instrumentsVersion.map { _ in 0 }
+        intro = old.intro
+        introVersion = old.introVersion.map { _ in 0 }
         styles = old.styles
         genreVersion = old.genreVersion.map { _ in 0 }
     }

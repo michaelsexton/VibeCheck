@@ -38,6 +38,7 @@ public enum IdleQueue {
             var jobs: Set<SongChecker.Job> = []
             if track.needsAnalysis { jobs.insert(.analysis) }
             if track.needsInstruments { jobs.insert(.instruments) }
+            if track.needsIntro { jobs.insert(.intro) }
             if track.needsVibe, hearsVibes, tier < 3 || hearsUnplayed { jobs.insert(.vibe) }
             if hearsGenres, tier < 3 || hearsUnplayed, track.needsGenre { jobs.insert(.genre) }
             return jobs.isEmpty ? nil : (Item(song: track.id, jobs: jobs), tier, order)
@@ -55,6 +56,6 @@ private extension Track {
     /// Whether something found earlier is out of date, as opposed to never having been looked for.
     var wasDoneBefore: Bool {
         (needsAnalysis && analysisVersion != nil) || (needsInstruments && instrumentsVersion != nil) || (needsVibe && vibeVersion != nil)
-            || (genreVersion != nil && needsGenre)
+            || (needsIntro && introVersion != nil) || (genreVersion != nil && needsGenre)
     }
 }

@@ -30,6 +30,8 @@ public struct LibraryGroups: Sendable {
 
     /// Songs that are on a mix or compilation.
     public private(set) var collections: [Track.ID: SongCollection] = [:]
+    /// The songs of those that are from DJ mixes.
+    public var mixes: Set<Track.ID> { Set(collections.lazy.filter { $0.value == .mix }.map(\.key)) }
 
     public init() {}
 

@@ -51,7 +51,7 @@ Camelot wheel, so keys that mix well have similar colors.
 
 ## Idle work
 
-BPM, key, instruments, vibe and suggested genres are worked out only while the app is open, the Mac is plugged in and nobody has used
+BPM, key, instruments, vibe, suggested genres and intros are worked out only while the app is open, the Mac is plugged in and nobody has used
 it for five minutes (or its display is asleep). Work stops within a couple of seconds when someone
 returns. Examples in My Vibes come first, then songs you've played, then songs done before whose files
 have changed. Next are songs by artists you've played, then the rest in a fixed shuffle; Settings can leave out the
@@ -179,11 +179,23 @@ CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAI
 
 ## Sets
 
-"Build a Set…", on a song's page or by right-clicking it, drafts 30 minutes to three hours of music that starts with that song. Every song mixes with the next as in
+"Build a Set…", on a song's page or by right-clicking it, drafts 30 minutes to three hours of music around that song. Every song mixes with the next as in
 VibeMix, and the intensity follows a shape: steady, building up, winding down, or building and then easing off. A chart shows each song's
-intensity against the shape. It keeps close to the first song's vibe and genre and uses each artist once where it can; the tempo is kept within
+intensity against the shape. It keeps close to your song's vibe and genre and uses each artist once where it can; the tempo is kept within
 6% of one that rises and falls by up to 12% with the intensity. "Try Other Songs" makes another one without those shown. Saving it makes a vibe with the songs in order, to change
 and export like any other. The length is that of the songs in full, without the time they overlap.
+
+"Where it fits best" puts your song where the shape is as intense as it is, so a calm one comes early in a set that builds and a busy one late. The set is worked out
+backwards from there to its first song, then on to the end. "First" starts with your song, and the shape starts from its intensity.
+
+The first song is picked for how it begins: best is 15 to 60 seconds of melody or vocals before the beat comes in, and a quiet beginning or opening an album helps a little. It also has to be close
+in vibe and genre, and no more intense than the start of the shape. Songs on DJ mixes aren't used for this, as they begin in the middle of another song, but can come later. The arrows
+beside it swap it for the next best. A song of yours that belongs at the start and opens well stays first.
+
+`IntroFinder` listens to the first two and a half minutes of every song of 90 seconds to 15 minutes, as part of the idle work. It takes the beat to start where kicks, hats and snares are first
+about as strong as is usual for the song, or where macOS's sound classifier hears drums, whichever is earlier, to within about two seconds. On 22 well-known songs it was about right for all but a few: a deep electric piano
+passes for a beat ("Roads"), as does a plucked guitar ("Stairway to Heaven"). About one song in six has a good intro. 300 songs on an internal drive took 23 seconds. Until a song has been checked, it's only picked to
+open a set if no better one is known.
 
 An hour takes about a second to draft from 61,000 songs (`SetDraft`). On four quite different starting songs, songs were on average 0.01 to 0.04 of the
 scale away from the intensity asked for. Damaged files are left out of sets and VibeMix.

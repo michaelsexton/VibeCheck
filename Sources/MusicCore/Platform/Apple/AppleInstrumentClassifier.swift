@@ -1,4 +1,5 @@
 #if canImport(Darwin)
+import AVFoundation
 import SoundAnalysis
 
 /// The sound classifier built into macOS.
@@ -14,6 +15,41 @@ enum AppleInstrumentClassifier: InstrumentClassifying {
         try Task.checkCancellation()
         if let error = collector.error { throw error }
         return collector.windows
+    }
+
+    static func moments(in samples: [Float], sampleRate: Double, seconds: Double) throws -> [IntroFinder.Moment] {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)), let channel = buffer.floatChannelData else { return [] }
+        buffer.frameLength = buffer.frameCapacity
+        samples.withUnsafeBufferPointer { channel[0].update(from: $0.baseAddress!, count: samples.count) }
+        let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+        request.windowDuration = CMTime(seconds: seconds, preferredTimescale: 48000)
+        request.overlapFactor = 0
+        let listener = OpeningListener(), analyzer = SNAudioStreamAnalyzer(format: format)
+        try analyzer.add(request, withObserver: listener)
+        analyzer.analyze(buffer, atAudioFramePosition: 0)
+        analyzer.completeAnalysis()
+        if let error = listener.error { throw error }
+        return listener.moments
+    }
+
+    /// What tells a beat from what comes before it, by the names of macOS's sound classifier.
+    static let drums: Set = ["drum", "drum_kit", "bass_drum", "snare_drum", "hi_hat", "cymbal", "tabla"]
+    static let melody = Set(Instrument.allCases.filter { $0 != .vocals }.flatMap(\.sounds) + ["orchestra", "harp", "keyboard_musical"])
+
+    private final class OpeningListener: NSObject, SNResultsObserving {
+        var moments: [IntroFinder.Moment] = []
+        var error: (any Error)?
+
+        func request(_ request: any SNRequest, didProduce result: any SNResult) {
+            guard let result = result as? SNClassificationResult else { return }
+            func highest(_ sounds: some Collection<String>) -> Double {
+                result.classifications.lazy.filter { sounds.contains($0.identifier) }.map(\.confidence).max() ?? 0
+            }
+            moments.append(.init(drums: highest(AppleInstrumentClassifier.drums), vocals: highest(Instrument.vocals.sounds), melody: highest(AppleInstrumentClassifier.melody)))
+        }
+
+        func request(_ request: any SNRequest, didFailWithError error: any Error) { self.error = error }
     }
 
     /// Chosen by comparing songs whose instruments are known.

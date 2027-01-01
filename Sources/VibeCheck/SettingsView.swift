@@ -23,6 +23,8 @@ private struct GeneralSettings: View {
             Section("While your Mac is idle") {
                 LabeledContent("BPM and key found", value: "\(library.analyzedCount.formatted()) of \(library.trackCount.formatted())")
                 LabeledContent("Instruments found", value: "\(library.instrumentsCount.formatted()) of \(library.trackCount.formatted())")
+                LabeledContent("Intros checked", value: "\(library.introsCount.formatted()) of \(library.trackCount.formatted())")
+                    .help("Used to pick a song to open a set with. Songs too short or long for a set are skipped.")
                 if library.canHearVibes {
                     LabeledContent("Vibes heard", value: "\(library.heardCount.formatted()) of \(library.trackCount.formatted())")
                 }

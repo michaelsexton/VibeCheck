@@ -106,6 +106,8 @@ enum ModelProcessor { case neuralEngine, gpu }
 protocol InstrumentClassifying {
     /// How sure it is of each instrument, from 0 to 1, for each moment of the whole file.
     static func moments(in url: URL) async throws -> [[Instrument: Double]]
+    /// What is heard in each part of some sound, one channel of it, as long as `seconds`.
+    static func moments(in samples: [Float], sampleRate: Double, seconds: Double) throws -> [IntroFinder.Moment]
     /// How sure it must be, which differs from one classifier to another.
     static func threshold(for instrument: Instrument) -> Double
 }

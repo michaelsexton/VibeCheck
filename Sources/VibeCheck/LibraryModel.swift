@@ -423,7 +423,7 @@ final class LibraryModel {
     @ObservationIgnored private var vibeCheckQueue: [Track.ID] = []
     @ObservationIgnored private var isVibeChecking = false
 
-    /// Whether everything about a song that can be worked out has been.
+    /// Whether everything about a song that can be worked out has been, other than its intro, which is only for sets.
     func isChecked(_ id: Track.ID) -> Bool {
         guard let track = tracks[id] else { return false }
         return !track.needsAnalysis && !track.needsInstruments && (!track.needsVibe || !canHearVibes) && (!canSuggestGenres || !track.needsGenre)
@@ -516,6 +516,7 @@ final class LibraryModel {
     var analyzedCount: Int { tracks.values.count { $0.analysisVersion != nil } }
     var genresCount: Int { tracks.values.count { !$0.needsGenre } }
     var instrumentsCount: Int { tracks.values.count { !$0.needsInstruments } }
+    var introsCount: Int { tracks.values.count { !$0.needsIntro } }
 
     // MARK: Edits
 
@@ -754,13 +755,21 @@ final class LibraryModel {
     /// The song to build a set from, while the user is asked how.
     var setStart: Track.ID?
 
-    func draftSet(from start: Track, seconds: Double, shape: SetDraft.Shape, skipping: Set<Track.ID>) async -> SetDraft? {
+    func draftSet(from seed: Track, seconds: Double, shape: SetDraft.Shape, placement: SetDraft.Placement, skipping: Set<Track.ID>) async -> SetDraft? {
         let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
         let work = Task.detached(priority: .userInitiated) {
-            SetDraft(from: start, seconds: seconds, shape: shape, library: tracks.values, skipping: skipping, vibes: vibes,
+            SetDraft(from: seed, seconds: seconds, shape: shape, placement: placement, library: tracks.values, skipping: skipping, mixes: groups.mixes, vibes: vibes,
                      songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } }, preferTags: preferTags)
         }
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
+    func swapIntro(of draft: SetDraft, shape: SetDraft.Shape, skipping: Set<Track.ID>) async -> (draft: SetDraft, startedOver: Bool)? {
+        let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
+        return await Task.detached(priority: .userInitiated) {
+            draft.swappingIntro(shape: shape, library: tracks.values, skipping: skipping, mixes: groups.mixes, vibes: vibes,
+                                songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } }, preferTags: preferTags)
+        }.value
     }
 
     func setMix(_ isMix: Bool, for id: CustomVibe.ID) { changeVibe(id) { $0.isMix = isMix } }
