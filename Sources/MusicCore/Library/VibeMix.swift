@@ -28,6 +28,10 @@ public struct VibeMix: Sendable {
     /// The last of the user's songs, and some that would mix well after it.
     public private(set) var last: Track?
     public private(set) var next: [Step] = []
+    /// Songs from the tempo that was asked for to the first of the user's, each compared with the one after it, and from the last to the
+    /// tempo to finish at. Empty if it's there already, and nil if nothing leads there or no tempo was asked for.
+    public private(set) var leadIn: [Step]?, leadOut: [Step]?
+    public private(set) var startBPM: Double?, finishBPM: Double?
     /// Own songs that are passed over because their BPM or key isn't known.
     public private(set) var unplaced: [Track] = []
     /// The user's songs with the ones between them, to be played or exported.
@@ -35,7 +39,7 @@ public struct VibeMix: Sendable {
     /// Whether songs that were to be skipped had to be picked, because there weren't enough others.
     public private(set) var repeatsSkipped = false
     /// Every song that was picked from the library.
-    public var picks: [Track] { (previous + gaps.flatMap { $0.steps ?? [] } + next).map(\.track) }
+    public var picks: [Track] { (previous + (leadIn ?? []) + gaps.flatMap { $0.steps ?? [] } + (leadOut ?? []) + next).map(\.track) }
 
     /// The user's songs with some of the picks added where they are in the mix, and any others at the end.
     public func adding(_ ids: Set<Track.ID>, to examples: [Track.ID]) -> [Track.ID] {
@@ -46,8 +50,13 @@ public struct VibeMix: Sendable {
             result.insert(contentsOf: added, at: place)
             left.subtract(added)
         }
-        if let first { insert(previous, before: first) }
+        if let first { insert(previous + (leadIn ?? []), before: first) }
         for gap in gaps { insert(gap.steps ?? [], before: gap.to) }
+        if let last, let place = result.firstIndex(of: last.id) {
+            let added = (leadOut ?? []).map(\.id).filter(left.contains)
+            result.insert(contentsOf: added, at: place + 1)
+            left.subtract(added)
+        }
         return result + left.sorted()
     }
 
@@ -69,8 +78,11 @@ public struct VibeMix: Sendable {
     /// How many of those are in each key that mixes, if there are enough songs that sound close to it.
     private static let perKey = 2
 
+    /// How near to a tempo that was asked for is near enough.
+    static let near = 0.02
+
     /// `skipping` are songs to pick only where nothing else fits.
-    public init(own: [Track], library: some Collection<Track>, skipping: [Track] = [], vibes: VibeIndex, songsByArtist: @escaping (Track) -> [Track],
+    public init(own: [Track], startBPM: Double? = nil, finishBPM: Double? = nil, library: some Collection<Track>, skipping: [Track] = [], vibes: VibeIndex, songsByArtist: @escaping (Track) -> [Track],
                 preferTags: Bool, includeHalfAndDouble: Bool) {
         let finder = Finder(library: library, vibes: vibes, genres: GenreFinder(songsByArtist: songsByArtist),
                             preferTags: preferTags, halfAndDouble: includeHalfAndDouble)
@@ -101,6 +113,25 @@ public struct VibeMix: Sendable {
             last = track
         }
         guard let first, let last else { return }
+        (self.startBPM, self.finishBPM) = (startBPM, finishBPM)
+        func lead(_ bpm: Double?, _ track: Track, isBefore: Bool) -> [Track]? {
+            guard let bpm else { return nil }
+            var found = finder.lead(to: bpm, besides: track, isBefore: isBefore, avoiding: used.union(skipped))
+            if found == nil, !skipped.isEmpty {
+                found = finder.lead(to: bpm, besides: track, isBefore: isBefore, avoiding: used)
+                if found != nil { repeatsSkipped = true }
+            }
+            used.formUnion((found ?? []).map(finder.name))
+            return found
+        }
+        if let found = lead(startBPM, first, isBefore: true) {
+            leadIn = zip(found, found.dropFirst() + [first]).compactMap { finder.step($0, before: $1) }
+            songs.insert(contentsOf: found, at: songs.firstIndex(of: first) ?? 0)
+        }
+        if let found = lead(finishBPM, last, isBefore: false) {
+            leadOut = zip([last] + found, found).compactMap { finder.step($1, after: $0) }
+            songs.insert(contentsOf: found, at: (songs.lastIndex(of: last) ?? songs.count - 1) + 1)
+        }
         /// The best that aren't to be skipped, then the best of those if there aren't enough.
         func suggest(_ find: (_ avoiding: Set<Int>, _ found: [Track]) -> [Track]) -> [Track] {
             var found = find(used.union(skipped), [])
@@ -112,8 +143,9 @@ public struct VibeMix: Sendable {
             used.formUnion(found.map(finder.name))
             return found
         }
-        next = suggest { finder.varied(finder.after(last), like: last, avoiding: $0, besides: $1) }.compactMap { finder.step($0, after: last) }
-        previous = suggest { finder.varied(finder.before(first), like: first, avoiding: $0, besides: $1) }.compactMap { finder.step($0, before: first) }
+        // Any more would lead away from the tempo that was asked for.
+        if finishBPM == nil { next = suggest { finder.varied(finder.after(last), like: last, avoiding: $0, besides: $1) }.compactMap { finder.step($0, after: last) } }
+        if startBPM == nil { previous = suggest { finder.varied(finder.before(first), like: first, avoiding: $0, besides: $1) }.compactMap { finder.step($0, before: first) } }
     }
 
     /// Puts the next best song in place of one that was picked, leaving the rest as it is. `skipping` are songs to pick only if
@@ -138,6 +170,19 @@ public struct VibeMix: Sendable {
             let others = previous.map(\.track).filter { $0.id != id }
             guard let new = choose(finder.others(finder.before(first), like: first, avoiding: used, notBy: others, insteadOf: id)), let step = finder.step(new.track, before: first) else { return nil }
             mix.previous[i] = step
+            return (mix, new.ranOut)
+        }
+        for isBefore in [true, false] {
+            guard let own = isBefore ? first : last, let bpm = isBefore ? startBPM : finishBPM, let steps = isBefore ? leadIn : leadOut,
+                  let i = steps.firstIndex(where: { $0.id == id }) else { continue }
+            var tracks = steps.map(\.track)
+            let all = isBefore ? tracks + [own] : [own] + tracks, at = isBefore ? i : i + 1
+            let before = at > 0 ? all[at - 1] : nil, after = at + 1 < all.count ? all[at + 1] : nil
+            guard let new = choose(finder.leads(to: bpm, besides: own, before: before, after: after, avoiding: used, ratherNotBy: all.filter { $0.id != id })) else { return nil }
+            tracks[i] = new.track
+            if isBefore { mix.leadIn = zip(tracks, tracks.dropFirst() + [own]).compactMap { finder.step($0, before: $1) } }
+            else { mix.leadOut = zip([own] + tracks, tracks).compactMap { finder.step($1, after: $0) } }
+            mix.songs = songs.map { $0.id == id ? new.track : $0 }
             return (mix, new.ranOut)
         }
         for (g, gap) in gaps.enumerated() {
@@ -253,7 +298,7 @@ public struct VibeMix: Sendable {
         }
 
         /// How many mixes it takes at least to get from one tempo and key to another.
-        private func mixes(_ from: (bpm: Double, key: MusicalKey), _ to: (bpm: Double, key: MusicalKey)) -> Int {
+        func mixes(_ from: (bpm: Double, key: MusicalKey), _ to: (bpm: Double, key: MusicalKey)) -> Int {
             let tempo = factors.map { factor in
                 let ratio = to.bpm * factor / from.bpm
                 // Slowing down takes slightly more of the song before than speeding up.
@@ -317,19 +362,7 @@ public struct VibeMix: Sendable {
                             }
                         }
                     }
-                    // The cheapest ways, but not all by way of the same few songs.
-                    next.sort { ($0.cost, $0.song, $0.way) < ($1.cost, $1.song, $1.way) }
-                    var seen: [Int: Int] = [:], kept: [Way] = []
-                    for (i, song, cost) in next where kept.count < VibeMix.width && seen[song, default: 0] < 2 {
-                        seen[song, default: 0] += 1
-                        var way = ways[i]
-                        way.songs.append(song)
-                        way.names.insert(labels(song).name)
-                        way.artists.insert(labels(song).artist)
-                        (way.ends, way.cost) = (songs[song].ends, cost)
-                        kept.append(way)
-                    }
-                    ways = kept
+                    ways = best(next, of: ways)
                     if ways.isEmpty { break }
                 }
                 if let way = ways.first(where: { way in way.songs.last.map { match(songs[$0].track, b) != nil } ?? false }) {
@@ -337,6 +370,75 @@ public struct VibeMix: Sendable {
                 }
             }
             return nil
+        }
+
+        /// Songs that lead from a tempo to one of the user's own, or on from it to the tempo, in the order they're played. The key they
+        /// start or finish in is free. Empty if it's there already, and nil if there's no way.
+        func lead(to bpm: Double, besides track: Track, isBefore: Bool, avoiding used: Set<Int>) -> [Track]? {
+            guard let own = ends(of: track) else { return nil }
+            let from = isBefore ? own.start.bpm : own.end.bpm, step = log(1 + MixMatch.tempoRange), near = log(1 + VibeMix.near)
+            func away(_ tempo: Double) -> Double { max(0, abs(log(bpm / tempo)) - near) }
+            if away(from) <= 1e-9 { return [] }
+            let least = max(1, Int((away(from) / step - 1e-9).rounded(.up))), distance = distance(from: track)
+            var distances: [Int: Double] = [:]
+            for total in least...least + VibeMix.spare {
+                var ways = [Way(artists: [artist(track)], ends: own)]
+                for place in 1...total {
+                    if Task.isCancelled { return nil }
+                    let ideal = from * pow(bpm / from, Double(place) / Double(total)), left = Double(total - place) * step
+                    var next: [(way: Int, song: Int, cost: Double)] = []
+                    for (i, way) in ways.enumerated() {
+                        for (relation, choice) in isBefore ? choices(before: way.ends.start) : choices(after: way.ends.end) {
+                            for song in choice {
+                                let ends = songs[song].ends, far = isBefore ? ends.start.bpm : ends.end.bpm
+                                // Only what still leaves a way there.
+                                guard away(far) <= left + 1e-9 else { continue }
+                                let labels = labels(song)
+                                if used.contains(labels.name) || way.names.contains(labels.name) { continue }
+                                let apart = distances[song] ?? distance(song)
+                                distances[song] = apart
+                                let change = isBefore ? way.ends.start.bpm / ends.end.bpm : ends.start.bpm / way.ends.end.bpm
+                                next.append((i, song, way.cost + apart + Self.cost(relation, change: change - 1) + Self.offCourse(far, from: ideal)
+                                    + (isBefore ? ends.risk(before: way.ends) : way.ends.risk(before: ends)) + (way.artists.contains(labels.artist) ? VibeMix.sameArtist : 0)))
+                            }
+                        }
+                    }
+                    ways = best(next, of: ways)
+                    if ways.isEmpty { break }
+                }
+                if let way = ways.first { return (isBefore ? way.songs.reversed() : way.songs).map { songs[$0].track } }
+            }
+            return nil
+        }
+
+        /// What else could be at one place in such a lead, best first. The song at its far end has to be at the tempo.
+        func leads(to bpm: Double, besides own: Track, before: Track?, after: Track?, avoiding used: Set<Int>, ratherNotBy others: [Track]) -> [Track] {
+            let distance = distance(from: own), artists = Set(others.map(artist))
+            let neighbors = before.map(self.after) ?? after.map(self.before) ?? []
+            return neighbors.compactMap { one -> (song: Int, cost: Double)? in
+                let (track, ends) = songs[one.song]
+                guard !used.contains(labels(one.song).name) else { return nil }
+                if before != nil, let after {
+                    guard match(track, after) != nil else { return nil }
+                } else if abs(log(bpm / (before == nil ? ends.start.bpm : ends.end.bpm))) > log(1 + VibeMix.near) + 1e-9 { return nil }
+                return (one.song, one.cost + distance(one.song) + (artists.contains(labels(one.song).artist) ? VibeMix.sameArtist : 0))
+            }
+            .sorted { ($0.cost, $0.song) < ($1.cost, $1.song) }.map { songs[$0.song].track }
+        }
+
+        /// The cheapest ways on, but not all by way of the same few songs.
+        private func best(_ next: [(way: Int, song: Int, cost: Double)], of ways: [Way]) -> [Way] {
+            var seen: [Int: Int] = [:], kept: [Way] = []
+            for (i, song, cost) in next.sorted(by: { ($0.cost, $0.song, $0.way) < ($1.cost, $1.song, $1.way) }) where kept.count < VibeMix.width && seen[song, default: 0] < 2 {
+                seen[song, default: 0] += 1
+                var way = ways[i]
+                way.songs.append(song)
+                way.names.insert(labels(song).name)
+                way.artists.insert(labels(song).artist)
+                (way.ends, way.cost) = (songs[song].ends, cost)
+                kept.append(way)
+            }
+            return kept
         }
 
         /// Songs that mix with the one before and the one after, best first. `place` is how far across the gap they come.

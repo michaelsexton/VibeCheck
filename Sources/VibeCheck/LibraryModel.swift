@@ -498,6 +498,17 @@ final class LibraryModel {
         return sections
     }
 
+    /// Where to mix a song in and out. Nil if its beat isn't clear. Worked out when first asked for, then kept.
+    func mixPoints(of track: Track) async -> MixPoints? {
+        guard track.duration <= SectionFinder.longest else { return nil }
+        let key = "mix points \(MixPoints.version) \(track.bpm(preferTags: false)?.value ?? 0) \(track.intro?.beat ?? -1) \(track.modified.timeIntervalSince1970) \(track.path)"
+        // A list, as none is an answer too.
+        if let known = try? await store?.cached([MixPoints].self, key: key, maxAge: .infinity) { return known.first }
+        guard let found = try? await MixPoints.find(for: track).map({ [$0] }) ?? [], !Task.isCancelled else { return nil }
+        try? await store?.cache(found, key: key)
+        return found.first
+    }
+
     private struct SongTooLong: LocalizedError {
         var errorDescription: String? { "Songs over \(Int(SectionFinder.longest / 60)) minutes aren’t checked for changes." }
     }
@@ -679,12 +690,13 @@ final class LibraryModel {
         let bpms: [Double?], keys: [MusicalKey?]
         let heard: [Bool]
         let halfAndDouble: Bool
+        let startBPM: Double?, finishBPM: Double?
     }
 
     private func mixSource(for vibe: CustomVibe, halfAndDouble: Bool) -> MixSource {
         let own = vibe.examples.compactMap { tracks[$0] }
         return MixSource(own: own.map(\.id), bpms: own.map { $0.bpm(preferTags: preferTags)?.value }, keys: own.map { $0.key(preferTags: preferTags)?.value },
-                         heard: own.map { vibes.contains($0.id) }, halfAndDouble: halfAndDouble)
+                         heard: own.map { vibes.contains($0.id) }, halfAndDouble: halfAndDouble, startBPM: vibe.startBPM, finishBPM: vibe.finishBPM)
     }
 
     /// Whether a new mix is needed, for pages to watch.
@@ -696,6 +708,8 @@ final class LibraryModel {
         hasher.combine(source.keys)
         hasher.combine(source.heard)
         hasher.combine(halfAndDouble)
+        hasher.combine(source.startBPM)
+        hasher.combine(source.finishBPM)
         return hasher.finalize()
     }
 
@@ -710,7 +724,7 @@ final class LibraryModel {
         let skipping = skipped.compactMap { self.tracks[$0] }
         let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
         let work = Task.detached(priority: .userInitiated) {
-            VibeMix(own: source.own.compactMap { tracks[$0] }, library: tracks.values.filter { !hidden.contains($0.id) }, skipping: skipping, vibes: vibes,
+            VibeMix(own: source.own.compactMap { tracks[$0] }, startBPM: source.startBPM, finishBPM: source.finishBPM, library: tracks.values.filter { !hidden.contains($0.id) }, skipping: skipping, vibes: vibes,
                     songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } },
                     preferTags: preferTags, includeHalfAndDouble: halfAndDouble)
         }
@@ -752,13 +766,16 @@ final class LibraryModel {
         return swapped.mix
     }
 
-    /// The song to build a set from, while the user is asked how.
-    var setStart: Track.ID?
+    /// The songs to build a set through, while the user is asked how.
+    var setSeeds: [Track.ID] = []
+    func canBuildSet(through songs: [Track.ID]) -> Bool {
+        songs.count <= SetDraft.mostSeeds && !songs.isEmpty && songs.allSatisfy { tracks[$0]?.mixing(at: nil, preferTags: preferTags) != nil }
+    }
 
-    func draftSet(from seed: Track, seconds: Double, shape: SetDraft.Shape, placement: SetDraft.Placement, skipping: Set<Track.ID>) async -> SetDraft? {
+    func draftSet(through seeds: [Track], seconds: Double, shape: SetDraft.Shape, placement: SetDraft.Placement, skipping: Set<Track.ID>) async -> SetDraft? {
         let tracks = tracks, groups = groups, vibes = vibes, preferTags = preferTags
         let work = Task.detached(priority: .userInitiated) {
-            SetDraft(from: seed, seconds: seconds, shape: shape, placement: placement, library: tracks.values, skipping: skipping, mixes: groups.mixes, vibes: vibes,
+            SetDraft(through: seeds, seconds: seconds, shape: shape, placement: placement, library: tracks.values, skipping: skipping, mixes: groups.mixes, vibes: vibes,
                      songsByArtist: { (groups.byArtist[ArtistName.normalize($0.primaryArtist)] ?? []).compactMap { tracks[$0] } }, preferTags: preferTags)
         }
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
@@ -773,6 +790,9 @@ final class LibraryModel {
     }
 
     func setMix(_ isMix: Bool, for id: CustomVibe.ID) { changeVibe(id) { $0.isMix = isMix } }
+    func setMixStart(_ bpm: Double?, for id: CustomVibe.ID) { changeVibe(id) { $0.startBPM = Self.tempo(bpm) } }
+    func setMixFinish(_ bpm: Double?, for id: CustomVibe.ID) { changeVibe(id) { $0.finishBPM = Self.tempo(bpm) } }
+    private static func tempo(_ bpm: Double?) -> Double? { bpm.flatMap { $0 > 0 ? min(250, max(40, $0)) : nil } }
 
     enum VibeExport { case playlist, package, rekordbox }
     /// Vibes whose package or beatgrids are being made.
@@ -814,14 +834,23 @@ final class LibraryModel {
         panel.allowedContentTypes = [.xml]
         panel.canCreateDirectories = true
         panel.message = "Saves the example songs as a playlist, with a beatgrid that follows the beat for songs whose tempo drifts. That can take a few seconds a song."
+        let box = NSButton(checkboxWithTitle: "Add where to mix in and out as memory cues", target: nil, action: nil)
+        box.state = UserDefaults.standard.object(forKey: "exportsMixPoints") as? Bool ?? true ? .on : .off
+        box.toolTip = "They reach songs already in rekordbox only if you choose Import To Collection, which may replace cue points you’ve set"
+        let space = NSView(frame: NSRect(x: 0, y: 0, width: box.fittingSize.width + 40, height: box.fittingSize.height + 20))
+        box.frame = NSRect(x: 20, y: 10, width: box.fittingSize.width, height: box.fittingSize.height)
+        space.addSubview(box)
+        panel.accessoryView = space
         Task {
             guard await panel.begin() == .OK, let url = panel.url else { return }
+            let addsCues = box.state == .on
+            UserDefaults.standard.set(addsCues, forKey: "exportsMixPoints")
             packaging.insert(vibe.id)
             defer { packaging.remove(vibe.id) }
             let playlist = Playlist(name: vibe.name, songs: vibe.examples.compactMap { tracks[$0] }), preferTags = preferTags
             do {
                 let export = try await Task.detached(priority: .userInitiated) {
-                    let export = try await RekordboxExport(playlist, preferTags: preferTags)
+                    let export = try await RekordboxExport(playlist, addsCues: addsCues, preferTags: preferTags)
                     try export.xml.write(to: url, options: .atomic)
                     return export
                 }.value
@@ -839,6 +868,11 @@ final class LibraryModel {
         var message: String {
             let choose = "In rekordbox, choose the file in Preferences > Advanced > Database, under rekordbox xml. "
             let unread = export.unread.isEmpty ? "" : "\n\nCouldn’t read \(export.unread.map(\.title).formatted(.list(type: .and))) to check for drifting tempo."
+            if let cued = export.cued, cued > 0 {
+                let drifting = export.drifting.isEmpty ? "" : " The tempo of \(export.drifting.map(\.title).formatted(.list(type: .and))) drifts, so \(export.drifting.count == 1 ? "it also gets" : "they also get") a new beatgrid."
+                return choose + "Then drag the playlist to your own.\n\n\(cued) of \(Set(export.songs).count) songs \(cued == 1 ? "has" : "have") “Mix in” and “Mix out” memory cues. To get them for songs already in rekordbox, "
+                    + "select the songs in the XML playlist and choose Import To Collection. That may replace cue points and beatgrids you’ve set in them, so back up your library first and try it with one song." + drifting + unread
+            }
             guard let list = export.driftingName else {
                 return choose + "Then drag the playlist to your own. None of these songs got a beatgrid, so rekordbox’s own will be used." + unread
             }

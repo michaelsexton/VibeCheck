@@ -531,6 +531,13 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(lists.map { value($0, "Name") } == ["My <vibe>", "My <vibe> (drifting tempo)"] && lists.map { value($0, "Entries") } == ["4", "1"])
     #expect(lists[0].elements(forName: "TRACK").map { value($0, "Key") } == ["1", "2", "3", "1"])
 
+    // Mix points are memory cues, after the beatgrid if there is one.
+    let cued = RekordboxExport(list, grids: [songs[0].id: grid], cues: [songs[0].id: MixPoints(mixIn: 0.552, mixOut: 300.1234), songs[1].id: MixPoints(mixIn: 8, mixOut: 200)], preferTags: false)
+    let marked = try #require(try XMLDocument(data: cued.xml).rootElement()?.elements(forName: "COLLECTION").first).elements(forName: "TRACK")
+    let marks = marked[0].elements(forName: "POSITION_MARK")
+    #expect(cued.cued == 2 && export.cued == nil && marked[0].elements(forName: "TEMPO").count == 2 && marked[1].elements(forName: "POSITION_MARK").count == 2 && marked[2].childCount == 0)
+    #expect(marks.map { value($0, "Name") } == ["Mix in", "Mix out"] && marks.map { value($0, "Start") } == ["0.552", "300.123"] && marks.allSatisfy { value($0, "Num") == "-1" && value($0, "Type") == "0" })
+
     // Without a file to listen to, the song is still in the list.
     songs[2].detectedBPM = 100
     let unread = try await RekordboxExport(Playlist(name: "x", songs: [songs[2]]), preferTags: false)
@@ -777,9 +784,9 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     func intensity(_ song: Track) -> Double { vibes.place(of: song.id, on: .intense)! }
     let start = library.filter { $0.detectedBPM == 110 }.min { abs(intensity($0) - 0.4) < abs(intensity($1) - 0.4) }!
     func draft(_ shape: SetDraft.Shape, minutes: Double = 60, _ songs: [Track]? = nil, skipping: Set<Track.ID> = []) -> SetDraft? {
-        SetDraft(from: start, seconds: minutes * 60, shape: shape, library: songs ?? library, skipping: skipping, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true)
+        SetDraft(through: [start], seconds: minutes * 60, shape: shape, placement: .first, library: songs ?? library, skipping: skipping, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true)
     }
-    for shape in SetDraft.Shape.allCases {
+    for shape in SetDraft.Shape.presets {
         let set = draft(shape)!, songs = set.songs
         #expect(set.isComplete && abs(set.duration - 3600) <= 240 && songs[0] == start && Set(songs.map(\.id)).count == songs.count)
         #expect(zip(songs, songs.dropFirst()).allSatisfy { MixMatch.find(for: $0, in: [$1], preferTags: true, includeHalfAndDouble: false).count == 1 })
@@ -796,7 +803,103 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     // Damaged songs are left out, and a library that runs out gives what it can.
     let broken = library.map { song in var song = song; song.damage = Damage(kind: .broken); return song }
     #expect(draft(.steady, broken)?.steps.isEmpty == true && draft(.steady, broken)?.isComplete == false)
-    #expect(SetDraft(from: track("x", bpm: nil, key: nil), seconds: 60, shape: .steady, library: library, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true) == nil)
+    #expect(SetDraft(through: [track("x", bpm: nil, key: nil)], seconds: 60, shape: .steady, library: library, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true) == nil)
+}
+
+@Test func mixPoints() {
+    /// Bars of two seconds: an intro without a beat, the song, and an outro with just the drums.
+    func bars(intro: Int, _ song: Int, outro: Int) -> [MixPoints.Bar] {
+        (0..<intro + song + outro).map { i in
+            let isIntro = i < intro, isOutro = i >= intro + song
+            return .init(start: Double(i) * 2, kicks: isIntro ? 0 : 1, hats: isIntro ? 0.1 : 1, loudness: isIntro ? 0.5 : isOutro ? 0.6 : 1, sound: isIntro ? [-3, 0, 0] : isOutro ? [0, -2, -1] : [0, 0, 0])
+        }
+    }
+    #expect(MixPoints.find(bars(intro: 8, 80, outro: 12)) == MixPoints(mixIn: 16, mixOut: 176))
+    #expect(MixPoints.find(bars(intro: 0, 80, outro: 16)) == MixPoints(mixIn: 0, mixOut: 160))
+    // Without an outro, or with one that is too short or long, there's still time for a mix.
+    for outro in [0, 3, 40] {
+        let points = MixPoints.find(bars(intro: 0, 80, outro: outro))!, left = Double((80 + outro) * 2) - points.mixOut
+        #expect((12...40).contains(left))
+    }
+    // A beat that was heard earlier counts, but not one a bar away.
+    #expect(MixPoints.find(bars(intro: 8, 80, outro: 12), heard: 6)?.mixIn == 6 && MixPoints.find(bars(intro: 8, 80, outro: 12), heard: 14)?.mixIn == 16)
+    #expect(MixPoints.find([]) == nil && MixPoints.find(bars(intro: 0, 6, outro: 0)) == nil)
+}
+
+@Test func vibeMixTempos() {
+    func song(_ name: String, _ bpm: Double, _ key: String) -> Track {
+        var song = track(name, bpm: bpm, key: key)
+        (song.artist, song.duration) = (name, 200)
+        return song
+    }
+    var library: [Track] = []
+    for bpm in stride(from: 80.0, through: 140, by: 1) { for key in 0..<24 { library.append(song("\(Int(bpm)) \(key)", bpm, MusicalKey(rawValue: key)!.camelot)) } }
+    let first = song("first", 110, "8A"), last = song("last", 112, "8A")
+    func mix(_ start: Double?, _ finish: Double?, _ songs: [Track]? = nil, skipping: [Track] = []) -> VibeMix {
+        VibeMix(own: [first, last], startBPM: start, finishBPM: finish, library: songs ?? library, skipping: skipping, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)
+    }
+    func mixes(_ songs: [Track]) -> Bool { zip(songs, songs.dropFirst()).allSatisfy { MixMatch.find(for: $0, in: [$1], preferTags: true, includeHalfAndDouble: false).count == 1 } }
+    let found = mix(90, 128), up = found.leadIn!.map(\.track), on = found.leadOut!.map(\.track)
+    #expect(abs(up[0].detectedBPM! / 90 - 1) <= 0.0201 && abs(on.last!.detectedBPM! / 128 - 1) <= 0.0201)
+    #expect(found.songs == up + [first, last] + on && mixes(found.songs) && Set(found.songs.map(\.id)).count == found.songs.count)
+    #expect(up.count == 4 && on.count == 3 && found.previous.isEmpty && found.next.isEmpty && found.gaps.count == 1)
+    // Slowing down works too, and a tempo it's at already needs nothing.
+    let slower = mix(125, 100)
+    #expect(mixes(slower.songs) && slower.leadIn!.count == 2 && slower.songs.last!.detectedBPM! <= 102)
+    #expect(mix(111, nil).leadIn?.isEmpty == true && mix(111, nil).leadOut == nil && mix(111, nil).next.count == 10 && mix(nil, nil).leadIn == nil)
+    #expect(mix(90, nil, [song("only", 105, "8A")]).leadIn == nil && mix(90, nil, [song("only", 105, "8A")]).songs == [first, last])
+    // Picks are added where they are in the mix.
+    #expect(found.adding(Set(found.picks.map(\.id)), to: ["first", "last"]) == found.songs.map(\.id))
+    // Any of them can be swapped, and the mix still starts and finishes where it should.
+    for old in up + on {
+        let swapped = found.swapping(old.id, library: library, skipping: [], vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)!.mix
+        #expect(mixes(swapped.songs) && swapped.songs.count == found.songs.count && zip(swapped.songs, found.songs).filter { $0 != $1 }.count == 1)
+        #expect(abs(swapped.songs[0].detectedBPM! / 90 - 1) <= 0.0201 && abs(swapped.songs.last!.detectedBPM! / 128 - 1) <= 0.0201)
+        #expect(swapped.leadIn!.count == up.count && swapped.leadOut!.count == on.count)
+    }
+    let others = mix(90, 128, skipping: found.picks)
+    #expect(Set(others.picks.map(\.id)).isDisjoint(with: found.picks.map(\.id)) && !others.repeatsSkipped)
+}
+
+@Test func setsThroughSongs() {
+    var library: [Track] = [], vectors = VibeVectors()
+    for bpm in stride(from: 90.0, through: 130, by: 2) {
+        for key in 0..<24 {
+            var song = track("\(Int(bpm)) \(key)", bpm: bpm, key: MusicalKey(rawValue: key)!.camelot)
+            (song.title, song.artist, song.duration) = (song.path, song.path, 240)
+            let angle = Float((library.count * 37) % 504) / 504 * .pi
+            vectors.append(song.id, [cos(angle), sin(angle)])
+            library.append(song)
+        }
+    }
+    let vibes = VibeIndex(vectors, scales: ["intense": [[-1, 0]]])
+    func intensity(_ song: Track) -> Double { vibes.place(of: song.id, on: .intense)! }
+    func seed(_ bpm: Double, _ wanted: Double) -> Track { library.filter { $0.detectedBPM == bpm }.min { abs(intensity($0) - wanted) < abs(intensity($1) - wanted) }! }
+    func draft(_ seeds: [Track], _ shape: SetDraft.Shape, _ placement: SetDraft.Placement = .best, _ songs: [Track]? = nil) -> SetDraft? {
+        SetDraft(through: seeds, seconds: 5400, shape: shape, placement: placement, library: songs ?? library, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true)
+    }
+    func mixes(_ songs: [Track]) -> Bool { zip(songs, songs.dropFirst()).allSatisfy { MixMatch.find(for: $0, in: [$1], preferTags: true, includeHalfAndDouble: false).count == 1 } }
+    let calm = seed(100, 0.3), middle = seed(112, 0.6), busy = seed(120, 0.9), given = [busy, calm, middle]
+    for shape in SetDraft.Shape.presets {
+        let set = draft(given, shape)!
+        #expect(set.isComplete && set.stranded.isEmpty && mixes(set.songs) && abs(set.duration - 5400) <= 600 && Set(set.songs.map(\.id)).count == set.songs.count)
+        #expect(Set(set.seeds) == Set(given) && set.songs.filter(given.contains) == set.seeds)
+    }
+    // They go in the order that the shape gets to them, whatever order they were given in, unless that is to be kept.
+    #expect(draft(given, .build)!.seeds == [calm, middle, busy] && draft(given, .windDown)!.seeds == [busy, middle, calm])
+    let kept = draft(given, .build, .first)!
+    #expect(kept.songs[0] == busy && kept.seeds == given && !kept.hasIntro && mixes(kept.songs))
+    // Two peaks, as drawn, take one busy song each.
+    let twice = SetDraft.Shape.drawn([0.2, 0.9, 0.2, 0.9, 0.2]), other = seed(118, 0.88), peaks = draft([busy, other], twice)!
+    let times = peaks.seeds.map { peaks.seconds(before: $0) / 5400 }
+    #expect(mixes(peaks.songs) && abs(times[0] - 0.25) < 0.12 && abs(times[1] - 0.75) < 0.12)
+    #expect(twice.intensity(at: 0.125, from: 0) == 0.55 && twice.intensity(at: 1, from: 0) == 0.2 && twice.place(of: 0.9, from: 0) == 0.25)
+    let off = peaks.songs.enumerated().map { abs(intensity($1) - twice.intensity(at: Double($0) * 240 / 5400, from: 0)) }
+    #expect(off.reduce(0, +) / Double(off.count) < 0.2)
+    // With nothing to lead from one to the next they still follow each other, and it says which don't mix.
+    let apart = draft([calm, busy], .build, .best, [])!
+    #expect(apart.songs == [calm, busy] && apart.stranded == [busy] && !apart.isComplete)
+    #expect(draft([], .build) == nil && draft([calm, calm], .build) == nil && draft([calm, track("x", bpm: nil, key: nil)], .build) == nil && draft(Array(library.prefix(9)), .build) == nil)
 }
 
 @Test func setsAroundASong() {
@@ -816,9 +919,9 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     func intensity(_ song: Track) -> Double { vibes.place(of: song.id, on: .intense)! }
     func seed(_ wanted: Double) -> Track { library.filter { $0.detectedBPM == 110 && !$0.intro!.isBeatless }.min { abs(intensity($0) - wanted) < abs(intensity($1) - wanted) }! }
     func draft(_ seed: Track, _ shape: SetDraft.Shape, skipping: Set<Track.ID> = [], mixes: Set<Track.ID> = [], _ songs: [Track]? = nil) -> SetDraft {
-        SetDraft(from: seed, seconds: 3600, shape: shape, placement: .best, library: songs ?? library, skipping: skipping, mixes: mixes, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true)!
+        SetDraft(through: [seed], seconds: 3600, shape: shape, placement: .best, library: songs ?? library, skipping: skipping, mixes: mixes, vibes: vibes, songsByArtist: { _ in [] }, preferTags: true)!
     }
-    for shape in SetDraft.Shape.allCases {
+    for shape in SetDraft.Shape.presets {
         let middle = seed(0.55), set = draft(middle, shape), songs = set.songs
         #expect(set.isComplete && abs(set.duration - 3600) <= 480 && songs.contains(middle) && Set(songs.map(\.id)).count == songs.count)
         #expect(zip(songs, songs.dropFirst()).allSatisfy { MixMatch.find(for: $0, in: [$1], preferTags: true, includeHalfAndDouble: false).count == 1 })
@@ -826,7 +929,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     }
     // A song goes where the shape is as intense as it is.
     let calm = draft(seed(0.3), .build), busy = draft(seed(0.9), .build)
-    #expect(calm.secondsBefore < 1200 && busy.secondsBefore > 2400 && draft(seed(0.9), .windDown).secondsBefore < 600)
+    #expect(calm.seconds(before: calm.seeds[0]) < 1200 && busy.seconds(before: busy.seeds[0]) > 2400 && draft(seed(0.9), .windDown).seconds(before: seed(0.9)) < 600)
     #expect(SetDraft.Shape.peak.place(of: 0.95, from: 0.25) == 0.65 && SetDraft.Shape.steady.place(of: 0.5, from: 0.5) == 0 && SetDraft.Shape.build.place(of: 1, from: 0.2) == 1)
     // One that opens well stays first if that's where it belongs, but not if it's from the middle of a mix.
     var opener = seed(0.1)
@@ -844,7 +947,7 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(swapped.draft.songs[0] != calm.songs[0] && swapped.draft.songs.dropFirst() == calm.songs.dropFirst() && !swapped.startedOver)
     #expect(swapped.draft.steps.count == calm.steps.count && swap(calm, Set(library.map(\.id)))?.startedOver == true && swap(calm, [], calm.songs) == nil)
     // Nothing that mixes into it leaves it first.
-    #expect(draft(calm.seed, .build, [calm.seed]).songs == [calm.seed])
+    #expect(draft(calm.seeds[0], .build, calm.seeds).songs == calm.seeds)
 }
 
 @Test func intros() throws {

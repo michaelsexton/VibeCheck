@@ -32,7 +32,17 @@ struct VibeDetail: View {
                 ExportVibeMenu(vibe: vibe, library: library).fixedSize()
                     .help("Saves the example songs as a playlist, for rekordbox with beatgrids, or as a zip with their files")
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 16).padding(.bottom, isMix ? 8 : 16)
+            if isMix {
+                HStack(spacing: 16) {
+                    TempoField(title: "Start at", bpm: vibe.startBPM) { library.setMixStart($0, for: vibe.id) }
+                        .help("Adds songs that lead from this tempo to the first example. Leave it empty to start with any song that fits.")
+                    TempoField(title: "Finish at", bpm: vibe.finishBPM) { library.setMixFinish($0, for: vibe.id) }
+                        .help("Adds songs that lead from the last example to this tempo. Leave it empty to finish with any song that fits.")
+                    Spacer()
+                }
+                .padding(.horizontal, 24).padding(.bottom, 12).id(vibe.id)
+            }
             Divider()
             if examples.isEmpty {
                 ContentUnavailableView("Add Some Songs", systemImage: "waveform", description: Text(
@@ -86,6 +96,10 @@ struct VibeDetail: View {
                         if !ids.isSubset(of: vibe.examples) {
                             Button("Add as Example") { add(ids) }
                             Button("Not This") { reject(ids.subtracting(vibe.examples)) }.disabled(isPicking)
+                        }
+                        if ids.count > 1, ids.isSubset(of: vibe.examples) {
+                            let chosen = vibe.examples.filter(ids.contains)
+                            Button("Build a Set Through These…") { library.setSeeds = chosen }.disabled(!library.canBuildSet(through: chosen))
                         }
                         if !ids.isDisjoint(with: vibe.examples) { Button("Remove From This Vibe") { library.remove(ids, from: vibe.id) } }
                     }
@@ -174,7 +188,12 @@ struct VibeDetail: View {
                 }
                 .selectionDisabled()
             }
-            if let first = mix.first {
+            if let first = mix.first, let bpm = mix.startBPM {
+                caption("From \(Self.tempo(bpm)) to \(place(first, at: first.opening))", note(mix.leadIn, "starts"))
+                ForEach(Array((mix.leadIn ?? []).enumerated()), id: \.element.id) { i, step in
+                    mixedRow(step, beside: i + 1 < mix.leadIn!.count ? mix.leadIn![i + 1].track : first, isBefore: true)
+                }
+            } else if let first = mix.first {
                 caption("Before \(place(first, at: first.opening))", mix.previous.isEmpty ? "Nothing in your library leads into this" : nil)
                 ForEach(mix.previous) { mixedRow($0, beside: first, isBefore: true) }
             }
@@ -186,13 +205,25 @@ struct VibeDetail: View {
                     mixedRow(step, beside: i == 0 ? gap.from : gap.steps![i - 1].track)
                 }
             }
-            if let last = mix.last {
+            if let last = mix.last, let bpm = mix.finishBPM {
+                caption("From \(place(last, at: last.ending)) to \(Self.tempo(bpm))", note(mix.leadOut, "finishes"))
+                ForEach(Array((mix.leadOut ?? []).enumerated()), id: \.element.id) { i, step in
+                    mixedRow(step, beside: i == 0 ? last : mix.leadOut![i - 1].track)
+                }
+            } else if let last = mix.last {
                 caption("After \(place(last, at: last.ending))", mix.next.isEmpty ? "Nothing in your library mixes with this" : nil)
                 ForEach(mix.next) { mixedRow($0, beside: last) }
             }
         } else {
             HStack { ProgressView().controlSize(.small); Text("Mixing…").foregroundStyle(.secondary) }
         }
+    }
+
+    private static func tempo(_ bpm: Double) -> String { "\(bpm.formatted(.number.precision(.fractionLength(0...1)))) BPM" }
+
+    private func note(_ steps: [VibeMix.Step]?, _ does: String) -> String? {
+        guard let steps else { return "Nothing in your library leads there" }
+        return steps.isEmpty ? "It already \(does) at about that tempo" : nil
     }
 
     private func caption(_ text: String, _ note: String?) -> some View {
@@ -250,6 +281,7 @@ struct VibeDetail: View {
     /// What leads into an example: the last song that VibeMix put before it, or the example before it. Nil if that doesn't mix.
     private func before(_ track: Track, in examples: [Track]) -> Track? {
         if isMix, let steps = mix?.gaps.first(where: { $0.to.id == track.id })?.steps, let last = steps.last { return last.track }
+        if isMix, mix?.first?.id == track.id, let last = mix?.leadIn?.last { return last.track }
         guard let place = examples.firstIndex(of: track), place > 0 else { return nil }
         return Transition.match(from: examples[place - 1], to: track, preferTags: library.preferTags) == nil ? nil : examples[place - 1]
     }
@@ -265,6 +297,36 @@ struct VibeDetail: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary).help(label).accessibilityLabel("\(label): \(track.title)")
         }
         .tag(track.id)
+    }
+}
+
+/// A tempo that can be left empty. Typing it changes nothing until Return is pressed or the field is left.
+private struct TempoField: View {
+    let title: String
+    let bpm: Double?
+    let save: (Double?) -> Void
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+            TextField(title, text: $text, prompt: Text("Any")).textFieldStyle(.roundedBorder).labelsHidden().multilineTextAlignment(.trailing)
+                .frame(width: 60).focused($isFocused).onSubmit(finish)
+            Text("BPM").foregroundStyle(.secondary)
+        }
+        .onChange(of: isFocused) { if !isFocused { finish() } }
+        .onChange(of: bpm, initial: true) { show() }
+    }
+
+    private func show() { text = bpm.map { $0.formatted(.number.precision(.fractionLength(0...1)).grouping(.never)) } ?? "" }
+
+    private func finish() {
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        // What isn't a number leaves it as it was.
+        let new = typed.isEmpty ? nil : (try? Double(typed, format: .number)) ?? bpm
+        if new != bpm { save(new) }
+        show()
     }
 }
 

@@ -53,10 +53,14 @@ struct SongsView: View {
         items += [
             ActionItem("Show Song Info") { showSong(id) },
             ActionItem("Play") { player.play(track, in: list) },
-            ActionItem("Build a Set…", enabled: track.mixing(at: nil, preferTags: library.preferTags) != nil) { library.setStart = id },
+            ActionItem("Build a Set…", enabled: library.canBuildSet(through: [id])) { library.setSeeds = [id] },
             ActionItem("Find Similar Artists") { showArtist(ArtistName.normalize(track.primaryArtist)) },
             .separator(),
         ]
+    }
+    if ids.count > 1 {
+        let chosen = list.map(\.id).filter(ids.contains)
+        items += [ActionItem("Build a Set Through These…", enabled: library.canBuildSet(through: chosen)) { library.setSeeds = chosen }, .separator()]
     }
     let vibes = NSMenu()
     vibes.autoenablesItems = false

@@ -49,6 +49,17 @@ Once a song has played, the media keys and Now Playing in Control Center control
 Pages for songs and albums take their colors from the cover. Keys are colored by their place on the
 Camelot wheel, so keys that mix well have similar colors.
 
+## Mix points
+
+The waveform on a song's page has two flags, both at the start of a bar. "In" is where the beat comes in, to line up with the song before. "Out" is where to bring in the next song: where the sound changes
+most with 6 to 20 bars to go, and best about eight. They're worked out when the page opens, and kept. Songs whose beat isn't clear have none.
+
+"Export Vibe to rekordbox XML" has a checkbox to add them as memory cues, which leaves hot cues free. For songs already in rekordbox they only arrive with Import To Collection, which may replace cue points.
+
+They are a place to start, not a rule. On 94 songs that rekordbox had analyzed, 67 got mix points, and about three in four of their mix-out points were within 40 ms of a beat in rekordbox's grid. rekordbox marked an
+outro in 56 of them: the mix-out point was within a bar of its start for 16, and within eight bars for 40. It was about five bars earlier on average (the median), and a little over half were at the start of one of rekordbox's bars.
+`music-analyze --mix-points <file> <BPM>` prints them.
+
 ## Idle work
 
 BPM, key, instruments, vibe, suggested genres and intros are worked out only while the app is open, the Mac is plugged in and nobody has used
@@ -145,6 +156,9 @@ songs. Before the first example come some that would lead into it, and after the
 until you add them as examples. A pick that is added goes where it is in the mix. Of the ten before and
 after, at least two are in each of the four keys that mix (for 10A: 10A, 10B, 9A and 11A), as far as there are songs with a close enough vibe and genre. The picks stay until the examples or their order change.
 
+"Start at" and "Finish at" set the BPM that the whole mix begins and ends at. Songs are then added before the first example and after the last, each within ±6% of the one
+next to it, until they get within 2% of that BPM. They replace the single suggestions at that end.
+
 Keys can be mistaken, so VibeMix also looks at the second most likely key of each song. Between songs that are about equally close in vibe and genre, it picks
 one that would still mix if that key turned out to be right, for either song. Even a certain clash would weigh only half as much as a distant genre.
 Of 379 songs with key tags from other software, pairs thought to be safest clash 34% of the time going by those tags, and the riskiest 72%.
@@ -180,13 +194,16 @@ CLAP isn't used for naming genres; MAEST is better at it (see Genres). It is LAI
 ## Sets
 
 "Build a Set…", on a song's page or by right-clicking it, drafts 30 minutes to three hours of music around that song. Every song mixes with the next as in
-VibeMix, and the intensity follows a shape: steady, building up, winding down, or building and then easing off. A chart shows each song's
+VibeMix, and the intensity follows a shape: steady, building up, winding down, building and then easing off, or one you draw by dragging across the chart. The chart shows each song's
 intensity against the shape. It keeps close to your song's vibe and genre and uses each artist once where it can; the tempo is kept within
 6% of one that rises and falls by up to 12% with the intensity. "Try Other Songs" makes another one without those shown. Saving it makes a vibe with the songs in order, to change
 and export like any other. The length is that of the songs in full, without the time they overlap.
 
 "Where it fits best" puts your song where the shape is as intense as it is, so a calm one comes early in a set that builds and a busy one late. The set is worked out
 backwards from there to its first song, then on to the end. "First" starts with your song, and the shape starts from its intensity.
+
+To build a set through several songs, select two to eight of them in a table or among a vibe's examples and choose "Build a Set Through These…". They go "Where they fit best", in any order, or
+"In the order listed". If there is no way to mix from one to the next in the time, the sheet says which songs were left out. Sets of 60 to 180 minutes through two to eight songs took one to three seconds to draft.
 
 The first song is picked for how it begins: best is 15 to 60 seconds of melody or vocals before the beat comes in, and a quiet beginning or opening an album helps a little. It also has to be close
 in vibe and genre, and no more intense than the start of the shape. Songs on DJ mixes aren't used for this, as they begin in the middle of another song, but can come later. The arrows

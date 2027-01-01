@@ -49,6 +49,8 @@ public struct CustomVibe: Identifiable, Codable, Hashable, Sendable {
     public var examples: [Track.ID]
     /// Whether to suggest songs that lead from each example to the next, rather than those most like them. Nil is no.
     public var isMix: Bool?
+    /// The tempos that a mix should start and finish at. Nil leaves that to the first and last example.
+    public var startBPM: Double?, finishBPM: Double?
     /// Suggestions the user said don't have this vibe, latest last. Nil is none.
     public var rejected: [Track.ID]?
 

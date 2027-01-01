@@ -115,7 +115,7 @@ struct SongDetail: View {
                 heading("Vibe")
                 Spacer()
                 VibeCheckButton(subject: .song, songs: [track.id])
-                Button("Build a Set…", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { library.setStart = track.id }
+                Button("Build a Set…", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { library.setSeeds = [track.id] }
                     .disabled(track.mixing(at: nil, preferTags: library.preferTags) == nil)
                     .help("Drafts a whole set that starts with this song")
                 AddToVibeMenu(songs: [track.id], library: library).fixedSize()

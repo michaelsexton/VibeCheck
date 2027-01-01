@@ -214,9 +214,10 @@ struct ContentView: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { library.setStart != nil }, set: { if !$0 { library.setStart = nil } })) {
-            if let start = library.setStart.flatMap(library.track) {
-                SetSheet(seed: start) { section = .vibe(library.createVibe(named: $0, from: $1)) }
+        .sheet(isPresented: Binding(get: { !library.setSeeds.isEmpty }, set: { if !$0 { library.setSeeds = [] } })) {
+            let seeds = library.setSeeds.compactMap(library.track)
+            if !seeds.isEmpty {
+                SetSheet(seeds: seeds) { section = .vibe(library.createVibe(named: $0, from: $1)) }
             }
         }
         .onChange(of: library.customVibes) {
