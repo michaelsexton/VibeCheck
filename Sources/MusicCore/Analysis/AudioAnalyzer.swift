@@ -12,7 +12,7 @@ public struct AudioAnalysis: Sendable, Equatable {
 
 public enum AudioAnalyzer {
     /// Bump when the algorithm changes so stored results are recomputed.
-    public static let version = 6
+    public static let version = 7
     static let sampleRate = 22050.0
     /// The tempo comes from this much of the middle, which avoids sparse intros and fade-outs.
     private static let middle = 150.0

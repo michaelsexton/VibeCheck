@@ -92,6 +92,32 @@ func detectsTempo(bpm: Double) throws {
     #expect(silence.tempos.isEmpty && silence.keys.isEmpty && silence.waveform.allSatisfy { $0 == 0 })
 }
 
+@Test func findsWhereADriftingSongStartsAndEnds() throws {
+    let steady = song(bpm: 124, chords: [[57, 60, 64], [62, 65, 69], [64, 67, 71], [57, 60, 64]], seconds: 160)
+    /// Plays it faster or slower as it goes on.
+    func drifting(_ speed: (Double) -> Double) -> [Float] {
+        var result: [Float] = [], at = 0.0
+        while Int(at) + 1 < steady.count {
+            let part = Float(at - at.rounded(.down))
+            result.append(steady[Int(at)] * (1 - part) + steady[Int(at) + 1] * part)
+            at += speed(Double(result.count) / 22050)
+        }
+        return result
+    }
+    // 120 BPM for 30 seconds, then slowly up to 126 a minute later, where it stays.
+    let rising = try SectionFinder.find(in: drifting { 120 / 124 * (1 + 0.05 * min(1, max(0, ($0 - 30) / 60))) })
+    try #require(rising.tempos.count == 1)
+    let main = rising.tempos[0].bpm, opening = try #require(rising.opening?.bpm)
+    #expect(abs(opening - 120) < 1 && main > 122 && rising.opening?.key == nil)
+    #expect(abs((rising.ending?.bpm ?? main) - 126) < 1.3)
+    // Counted in half time, its start is too.
+    #expect(abs((rising.counted(like: main / 2).opening?.bpm ?? 0) - opening / 2) < 0.2)
+    #expect(try JSONDecoder().decode(SongSections.self, from: JSONEncoder().encode(rising)) == rising)
+    // A song that only wavers by less than can be told apart doesn't have a tempo of its own at either end.
+    let wavering = try SectionFinder.find(in: drifting { 1 + 0.004 * sin($0 / 8) })
+    #expect(wavering.opening == nil && wavering.ending == nil)
+}
+
 @Test func silenceAndShortClipsAreHandled() throws {
     #expect(try AudioAnalyzer.analyze(samples: .init(repeating: 0, count: 22050 * 10)).bpm == nil)
     #expect(throws: AnalysisError.self) { try AudioAnalyzer.analyze(samples: .init(repeating: 0, count: 100)) }

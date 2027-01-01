@@ -76,6 +76,12 @@ semitones: 89% of the tempo changes were found, usually within four seconds, and
 within eight. Untouched, about 7% of those songs were said to change key and one tempo ("Welcome to the Jungle",
 which does). It would rather miss a change than invent one, and sections under 16 seconds are left out.
 
+Bands without a click drift, so a song may start or end at a tempo that isn't the one it has as a whole: "Rasputin" is 126.6 BPM, but starts at 123.
+The half minute where its beat starts, and the one where it stops, are judged on their own within 6% of that tempo. If another fits clearly better and is over
+1% away, that is what the song starts or ends at for "Mixes well", VibeMix, sets and transition previews; its BPM stays as it is.
+Of 467 songs picked at random, 41 (9%) got a tempo of their own at one end or both. Lined up with eight steady songs, 38 of those 50 ends were more in time than before, 12 about the same and none less:
+the fit went from 0.19 to 0.36 on average, where under 0.2 is no clear beat. Of 205 house, techno and drum and bass songs, none did.
+
 A song's BPM comes from its middle as a whole, and is checked against the graph, which judges 16 seconds at a time. They used to disagree in
 about one song in eight, mostly by 4:3, because rhythms that repeat every three quarters of a beat pass for the beat. Of 27 such songs
 with a tempo on AcousticBrainz, the one without the 4:3 was right for 24, so that is now used for both. In other cases the graph's is. On 450

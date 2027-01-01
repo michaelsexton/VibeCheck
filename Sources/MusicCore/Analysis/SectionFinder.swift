@@ -8,6 +8,8 @@ public struct SongSections: Codable, Equatable, Sendable {
         public var bpm: Double
         /// The range it wanders over, as when a band plays without a click.
         public var slowest: Double, fastest: Double
+        /// What it begins and ends at, where the tempo drifts and that isn't `bpm`.
+        public var first: Double?, last: Double?
         public var wanders: Bool { fastest / slowest > 1.02 }
     }
     public struct Key: Codable, Equatable, Sendable {
@@ -30,10 +32,10 @@ public struct SongSections: Codable, Equatable, Sendable {
     public var keys: [Key]
 
     /// What the song starts with, where that isn't what all of it has.
-    var opening: SongEdge? { edge(tempos.first, keys.first) }
-    var ending: SongEdge? { edge(tempos.last, keys.last) }
-    private func edge(_ tempo: Tempo?, _ key: Key?) -> SongEdge? {
-        SongEdge(bpm: tempos.count > 1 ? tempo?.bpm : nil, key: keys.count > 1 ? key?.key : nil, second: keys.count > 1 ? key?.second : nil)
+    var opening: SongEdge? { edge(tempos.first?.first, tempos.first, keys.first) }
+    var ending: SongEdge? { edge(tempos.last?.last, tempos.last, keys.last) }
+    private func edge(_ bpm: Double?, _ tempo: Tempo?, _ key: Key?) -> SongEdge? {
+        SongEdge(bpm: bpm ?? (tempos.count > 1 ? tempo?.bpm : nil), key: keys.count > 1 ? key?.key : nil, second: keys.count > 1 ? key?.second : nil)
     }
 
     /// The tempo that most of the song has.
@@ -53,6 +55,8 @@ public struct SongSections: Codable, Equatable, Sendable {
             result.tempos[i].bpm = tempos.count == 1 ? bpm : TempoDetector.rounded(tempos[i].bpm * factor)
             result.tempos[i].slowest *= factor
             result.tempos[i].fastest *= factor
+            result.tempos[i].first = tempos[i].first.map { TempoDetector.rounded($0 * factor) }
+            result.tempos[i].last = tempos[i].last.map { TempoDetector.rounded($0 * factor) }
         }
         if tempos.count == 1 { result.tempos[0].bpm = bpm }
         return result
@@ -84,6 +88,8 @@ public enum SectionFinder {
     static let rate = AudioAnalyzer.sampleRate
     /// What is judged at a time, how often, and the shortest section worth telling apart.
     static let window = 16.0, step = 4.0, shortest = 16.0
+    /// How much of each end is judged for a tempo of its own, and how much better that has to fit than the song's.
+    static let edge = 30.0, drift = 0.1
 
     public static func find(in url: URL) async throws -> SongSections {
         try find(in: try await AudioDecoder.decodeMono(url: url, sampleRate: rate, maxSeconds: longest))
@@ -192,6 +198,16 @@ public enum SectionFinder {
         let exact = path.indices.map { rhythms[$0]?.refine(grid[path[$0]]) ?? 0 }
         // Stretches without a steady beat say nothing about the tempo.
         let clear = path.indices.filter { fit(rhythms[$0], exact[$0]) >= 0.8 }
+        /// The tempo over the half minute from or up to one of the windows, if it clearly isn't `usual`.
+        func drifted(_ window: Int?, atEnd: Bool, from usual: Double) -> Double? {
+            guard let window else { return nil }
+            let start = window * stride, length = Int(edge * perSecond)
+            let range = atEnd ? max(0, start + width - length)..<start + width : start..<min(onsets.count, start + length)
+            let part = Array(onsets[range]), mean = Math.mean(part)
+            guard let rhythm = TempoDetector.Rhythm(part.map { $0 - mean }, fps: perSecond),
+                  let best = (-60...60).map({ usual * (1 + Double($0) / 1000) }).max(by: { rhythm.comb($0) < rhythm.comb($1) }) else { return nil }
+            return abs(best / usual - 1) > 0.01 && rhythm.comb(best) >= 0.8 && rhythm.comb(best) - fit(rhythm, usual) > drift ? best : nil
+        }
         while true {
             let sections = zip(bounds, bounds.dropFirst()).map { start, end in clear.filter { (start..<end).contains($0) } }
             let speeds = sections.map { $0.map { exact[$0] }.sorted() }
@@ -210,7 +226,9 @@ public enum SectionFinder {
                     // Count half and double time the way the longest section is counted.
                     let octave = pow(2, log2(main / middles[i]).rounded())
                     return .init(start: i == 0 ? 0 : Double(bounds[i]) * step + window / 2 - step / 2, bpm: TempoDetector.rounded(middles[i] * octave),
-                                 slowest: speeds[i][speeds[i].count / 10] * octave, fastest: speeds[i][speeds[i].count * 9 / 10] * octave)
+                                 slowest: speeds[i][speeds[i].count / 10] * octave, fastest: speeds[i][speeds[i].count * 9 / 10] * octave,
+                                 first: i == 0 ? drifted(sections[i].first, atEnd: false, from: middles[i]).map { TempoDetector.rounded($0 * octave) } : nil,
+                                 last: i == speeds.count - 1 ? drifted(sections[i].last, atEnd: true, from: middles[i]).map { TempoDetector.rounded($0 * octave) } : nil)
                 }
             }
             bounds.remove(at: weakest + 1)
