@@ -28,6 +28,45 @@ public enum KeyRelation: Int, Comparable, Sendable {
     }
 }
 
+/// What else a song's key could be.
+struct KeyDoubt: Equatable {
+    /// Nil if that isn't known.
+    let second: MusicalKey?
+    let chance: Double
+
+    /// A key from the song's tags isn't doubted.
+    static let none = KeyDoubt(second: nil, chance: 0)
+    /// For songs analyzed before second keys were kept: the average of 379 others.
+    static let unknown = KeyDoubt(second: nil, chance: 0.2)
+
+    /// How likely two songs are to clash after all, though their keys mix, because one or both really have their second key.
+    static func risk(_ from: MusicalKey, _ fromDoubt: KeyDoubt, _ to: MusicalKey, _ toDoubt: KeyDoubt) -> Double {
+        /// About half of all second keys mix with what the first one does.
+        func clash(_ a: MusicalKey?, _ b: MusicalKey?) -> Double {
+            guard let a, let b else { return 0.5 }
+            return KeyRelation(from: a, to: b) == nil ? 1 : 0
+        }
+        let (a, b) = (fromDoubt.chance, toDoubt.chance)
+        var risk = 0.0
+        if a > 0 { risk += a * (1 - b) * clash(fromDoubt.second, to) }
+        if b > 0 { risk += (1 - a) * b * clash(from, toDoubt.second) }
+        if a > 0, b > 0 { risk += a * b * clash(fromDoubt.second, toDoubt.second) }
+        return risk
+    }
+}
+
+extension Track {
+    /// How sure the key is that `mixing(at:preferTags:)` gives.
+    func keyDoubt(at edge: SongEdge?, preferTags: Bool) -> KeyDoubt {
+        let second: SecondKey?
+        if edge?.key != nil { second = edge?.second } else {
+            guard key(preferTags: preferTags)?.source == .detected else { return .none }
+            second = secondKey
+        }
+        return second.map { KeyDoubt(second: $0.key, chance: $0.chance) } ?? .unknown
+    }
+}
+
 public struct MixMatch: Identifiable, Sendable {
     public let track: Track
     public let relation: KeyRelation

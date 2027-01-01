@@ -512,7 +512,8 @@ final class LibraryModel {
 
     /// Songs done so far, for Settings.
     var heardCount: Int { vibes.songCount }
-    var analyzedCount: Int { tracks.values.count { !$0.needsAnalysis } }
+    /// Counting songs that are to be done again, as what was found before still stands until then.
+    var analyzedCount: Int { tracks.values.count { $0.analysisVersion != nil } }
     var genresCount: Int { tracks.values.count { !$0.needsGenre } }
     var instrumentsCount: Int { tracks.values.count { !$0.needsInstruments } }
 

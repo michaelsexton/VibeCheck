@@ -138,6 +138,14 @@ and genre count, which should lie between the two examples, and different artist
 songs. Before the first example come some that would lead into it, and after the last some that would mix well next; neither are part of the mix
 until you add them as examples. A pick that is added goes where it is in the mix. Of the ten before and
 after, at least two are in each of the four keys that mix (for 10A: 10A, 10B, 9A and 11A), as far as there are songs with a close enough vibe and genre. The picks stay until the examples or their order change.
+
+Keys can be mistaken, so VibeMix also looks at the second most likely key of each song. Between songs that are about equally close in vibe and genre, it picks
+one that would still mix if that key turned out to be right, for either song. Even a certain clash would weigh only half as much as a distant genre.
+Of 379 songs with key tags from other software, pairs thought to be safest clash 34% of the time going by those tags, and the riskiest 72%.
+In mixes around 43 sets of songs, this lowered the predicted risk by 22% before and after the examples and 41% in the gaps (from about 55% to an estimated 52% and 48% clashing by such tags), and
+the picks sounded nearly as close: 0.374 and 0.345 away on average rather than 0.366 and 0.333, where a close genre instead of the same one counts for 0.05. The other songs' second keys were simulated from
+those 379 for this. Keys from tags aren't doubted, and songs whose second key hasn't been found yet count as average. Sets and "Mixes well" don't use this.
+
 "Try other songs" replaces them with the next best that haven't been shown yet, starting over when they run out. The swap
 button on a pick does that for just that song, choosing one that mixes with both its neighbors. Refresh goes back to the best, counting songs
 analyzed since.

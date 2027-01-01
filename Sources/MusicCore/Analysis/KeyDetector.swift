@@ -3,16 +3,18 @@ import Foundation
 /// Finds the key by listening for the patterns of notes that small neural networks have learned to tell
 /// apart; see README for how they were trained and `KeyNetwork` for how they work.
 enum KeyDetector {
-    struct Result { let key: MusicalKey; let confidence: Double }
+    struct Result { let key: MusicalKey; let confidence: Double; let second: SecondKey }
 
     static let hop = 8192
     private static let frame = 16384
 
     static func result(_ scores: [Double]) -> Result {
         let best = scores.indices.max { scores[$0] < scores[$1] }!
+        let second = scores.indices.filter { $0 != best }.max { scores[$0] < scores[$1] }!
         // The probability of the choice, out of all 24 keys.
         let total = scores.reduce(0) { $0 + exp($1 - scores[best]) }
-        return Result(key: MusicalKey(rawValue: best)!, confidence: 1 / total)
+        return Result(key: MusicalKey(rawValue: best)!, confidence: 1 / total,
+                      second: SecondKey(key: MusicalKey(rawValue: second)!, chance: 1 / (1 + exp(scores[best] - scores[second]))))
     }
 
     /// What the networks hear in each moment of a recording, from which any part of it can be judged.

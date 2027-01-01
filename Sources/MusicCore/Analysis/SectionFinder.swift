@@ -13,10 +13,12 @@ public struct SongSections: Codable, Equatable, Sendable {
     public struct Key: Codable, Equatable, Sendable {
         public var start: Double
         public var key: MusicalKey
+        public var second: SecondKey?
 
-        public init(start: Double, key: MusicalKey) {
+        public init(start: Double, key: MusicalKey, second: SecondKey? = nil) {
             self.start = start
             self.key = key
+            self.second = second
         }
     }
 
@@ -28,8 +30,11 @@ public struct SongSections: Codable, Equatable, Sendable {
     public var keys: [Key]
 
     /// What the song starts with, where that isn't what all of it has.
-    var opening: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.first?.bpm : nil, key: keys.count > 1 ? keys.first?.key : nil) }
-    var ending: SongEdge? { SongEdge(bpm: tempos.count > 1 ? tempos.last?.bpm : nil, key: keys.count > 1 ? keys.last?.key : nil) }
+    var opening: SongEdge? { edge(tempos.first, keys.first) }
+    var ending: SongEdge? { edge(tempos.last, keys.last) }
+    private func edge(_ tempo: Tempo?, _ key: Key?) -> SongEdge? {
+        SongEdge(bpm: tempos.count > 1 ? tempo?.bpm : nil, key: keys.count > 1 ? key?.key : nil, second: keys.count > 1 ? key?.second : nil)
+    }
 
     /// The tempo that most of the song has.
     var main: Tempo? {
@@ -58,11 +63,13 @@ public struct SongSections: Codable, Equatable, Sendable {
 public struct SongEdge: Codable, Hashable, Sendable {
     public var bpm: Double?
     public var key: MusicalKey?
+    public var second: SecondKey?
 
-    public init?(bpm: Double?, key: MusicalKey?) {
+    public init?(bpm: Double?, key: MusicalKey?, second: SecondKey? = nil) {
         if bpm == nil, key == nil { return nil }
         self.bpm = bpm
         self.key = key
+        self.second = second
     }
 }
 
@@ -133,7 +140,11 @@ public enum SectionFinder {
         guard let notes, let whole = notes.scores(0..<notes.count) else { return [] }
         let perSecond = rate / Double(KeyDetector.hop)
         let width = Int(window * perSecond), stride = Int(step * perSecond)
-        guard notes.count > width * 2 else { return [.init(start: 0, key: KeyDetector.result(whole).key)] }
+        func key(_ scores: [Double], from start: Double) -> SongSections.Key {
+            let result = KeyDetector.result(scores)
+            return .init(start: start, key: result.key, second: result.second)
+        }
+        guard notes.count > width * 2 else { return [key(whole, from: 0)] }
         func fit(_ range: Range<Int>) -> [Double] {
             guard let scores = notes.scores(range) else { return [Double](repeating: 0, count: 24) }
             let best = scores.max()!
@@ -153,7 +164,7 @@ public enum SectionFinder {
                 return min(-fits[i][keys[i + 1].rawValue], -fits[i + 1][keys[i].rawValue]) - (KeyRelation(from: keys[i], to: keys[i + 1]) == nil ? 0 : 1)
             }
             guard let weakest = proof.indices.min(by: { proof[$0] < proof[$1] }), proof[weakest] < 3.5 else {
-                return keys.enumerated().map { .init(start: $0 == 0 ? 0 : Double(bounds[$0]) / perSecond, key: $1) }
+                return fits.enumerated().map { key($1, from: $0 == 0 ? 0 : Double(bounds[$0]) / perSecond) }
             }
             bounds.remove(at: weakest + 1)
         }

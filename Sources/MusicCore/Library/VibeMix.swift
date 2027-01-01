@@ -61,6 +61,9 @@ public struct VibeMix: Sendable {
     private static let width = 60
     /// What another song by the same artist costs, in the terms of `VibeIndex.distance`.
     static let sameArtist = 0.5
+    /// What it costs if two songs are certain to clash; see `KeyDoubt.risk`, which is seldom over a half. So vibe and genre still
+    /// decide, and only between songs about equally close is the one with the safer key picked.
+    static let clash = 0.25
     /// How many songs to suggest before the first one, and after the last.
     private static let edgeCount = 10
     /// How many of those are in each key that mixes, if there are enough songs that sound close to it.
@@ -159,6 +162,10 @@ public struct VibeMix: Sendable {
     /// What a song has to be mixed by.
     struct Ends {
         let start: (bpm: Double, key: MusicalKey), end: (bpm: Double, key: MusicalKey)
+        let startDoubt: KeyDoubt, endDoubt: KeyDoubt
+
+        /// What it costs that a song ending like this may clash with one that starts like `next`.
+        func risk(before next: Ends) -> Double { VibeMix.clash * KeyDoubt.risk(end.key, endDoubt, next.start.key, next.startDoubt) }
     }
 
     /// Also used by `SetDraft`.
@@ -229,7 +236,8 @@ public struct VibeMix: Sendable {
         func ends(of track: Track) -> Ends? {
             guard let start = track.mixing(at: track.opening, preferTags: preferTags),
                   let end = track.mixing(at: track.ending, preferTags: preferTags), start.bpm > 0, end.bpm > 0 else { return nil }
-            return Ends(start: start, end: end)
+            return Ends(start: start, end: end, startDoubt: track.keyDoubt(at: track.opening, preferTags: preferTags),
+                        endDoubt: track.keyDoubt(at: track.ending, preferTags: preferTags))
         }
 
         func match(_ a: Track, _ b: Track) -> MixMatch? {
@@ -262,13 +270,15 @@ public struct VibeMix: Sendable {
             var songs: [Int] = []
             var names: Set<Int> = []
             var artists: Set<Int>
-            var end: (bpm: Double, key: MusicalKey)
+            var ends: Ends
+            var end: (bpm: Double, key: MusicalKey) { ends.end }
             var cost = 0.0
         }
 
         /// Songs that lead from one to the other, none if they already mix. Nil if there's no way.
         func bridge(from a: Track, to b: Track, avoiding used: Set<Int>) -> [Track]? {
-            guard let start = ends(of: a)?.end, let goal = ends(of: b)?.start else { return nil }
+            guard let first = ends(of: a), let last = ends(of: b) else { return nil }
+            let start = first.end, goal = last.start
             if match(a, b) != nil { return [] }
             let least = max(2, mixes(start, goal))
             let distances = (from: distance(from: a), to: distance(from: b))
@@ -279,7 +289,7 @@ public struct VibeMix: Sendable {
             let aim = factors.map { goal.bpm * $0 }.min { abs(log($0 / start.bpm)) < abs(log($1 / start.bpm)) }!
 
             for total in least...least + VibeMix.spare {
-                var ways = [Way(artists: [artist(a), artist(b)], end: start)]
+                var ways = [Way(artists: [artist(a), artist(b)], ends: first)]
                 for step in 1..<total {
                     if Task.isCancelled { return nil }
                     let left = total - step, place = Double(step) / Double(total)
@@ -302,6 +312,7 @@ public struct VibeMix: Sendable {
                                 if used.contains(labels.name) || way.names.contains(labels.name) { continue }
                                 // Halfway across, a song should sound as much like the one as the other.
                                 next.append((i, song, way.cost + Self.cost(relation, change: ends.start.bpm / way.end.bpm - 1) + Self.offCourse(ends.end.bpm, from: ideal)
+                                    + way.ends.risk(before: ends) + (left == 1 ? ends.risk(before: last) : 0)
                                     + about.from * (1 - place) + about.to * place + (way.artists.contains(labels.artist) ? VibeMix.sameArtist : 0)))
                             }
                         }
@@ -315,7 +326,7 @@ public struct VibeMix: Sendable {
                         way.songs.append(song)
                         way.names.insert(labels(song).name)
                         way.artists.insert(labels(song).artist)
-                        (way.end, way.cost) = (songs[song].ends.end, cost)
+                        (way.ends, way.cost) = (songs[song].ends, cost)
                         kept.append(way)
                     }
                     ways = kept
@@ -330,7 +341,8 @@ public struct VibeMix: Sendable {
 
         /// Songs that mix with the one before and the one after, best first. `place` is how far across the gap they come.
         func between(_ before: Track, _ after: Track, in gap: Gap, at place: Double, avoiding used: Set<Int>, ratherNotBy others: [Track]) -> [Track] {
-            guard let end = ends(of: before)?.end else { return [] }
+            guard let first = ends(of: before), let last = ends(of: after) else { return [] }
+            let end = first.end
             let distances = (from: distance(from: gap.from), to: distance(from: gap.to))
             let artists = Set(([gap.from, gap.to] + others).map(artist))
             var found: [(song: Int, cost: Double)] = []
@@ -338,6 +350,7 @@ public struct VibeMix: Sendable {
                 for song in choice {
                     guard let onward = match(songs[song].track, after), !used.contains(labels(song).name) else { continue }
                     found.append((song, Self.cost(relation, change: songs[song].ends.start.bpm / end.bpm - 1) + Self.cost(onward.relation, change: onward.tempoChange)
+                        + first.risk(before: songs[song].ends) + songs[song].ends.risk(before: last)
                         + distances.from(song) * (1 - place) + distances.to(song) * place + (artists.contains(labels(song).artist) ? VibeMix.sameArtist : 0)))
                 }
             }
@@ -348,18 +361,22 @@ public struct VibeMix: Sendable {
         struct Neighbor { let song: Int, relation: KeyRelation, cost: Double }
 
         func after(_ track: Track) -> [Neighbor] {
-            guard let end = ends(of: track)?.end else { return [] }
-            return choices(after: end).flatMap { relation, choice in
-                choice.map { Neighbor(song: $0, relation: relation, cost: Self.cost(relation, change: songs[$0].ends.start.bpm / end.bpm - 1)) }
+            guard let own = ends(of: track) else { return [] }
+            return choices(after: own.end).flatMap { relation, choice in
+                choice.map { song in
+                    let ends = songs[song].ends
+                    return Neighbor(song: song, relation: relation, cost: Self.cost(relation, change: ends.start.bpm / own.end.bpm - 1) + own.risk(before: ends))
+                }
             }
         }
 
         func before(_ track: Track) -> [Neighbor] {
-            guard let start = ends(of: track)?.start else { return [] }
+            guard let own = ends(of: track) else { return [] }
+            let start = own.start
             return songs.enumerated().compactMap { song, one in
                 let change = start.bpm / one.ends.end.bpm - 1
                 guard abs(change) <= MixMatch.tempoRange + 1e-9, let relation = KeyRelation(from: one.ends.end.key, to: start.key) else { return nil }
-                return Neighbor(song: song, relation: relation, cost: Self.cost(relation, change: change))
+                return Neighbor(song: song, relation: relation, cost: Self.cost(relation, change: change) + one.ends.risk(before: own))
             }
         }
 

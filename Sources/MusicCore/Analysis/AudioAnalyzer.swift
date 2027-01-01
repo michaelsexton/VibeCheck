@@ -5,13 +5,14 @@ public struct AudioAnalysis: Sendable, Equatable {
     public var bpmConfidence: Double
     public var key: MusicalKey?
     public var keyConfidence: Double
+    public var secondKey: SecondKey?
     /// Nil if the song keeps its tempo and key, or wasn't heard to its ends.
     public var opening: SongEdge?, ending: SongEdge?
 }
 
 public enum AudioAnalyzer {
     /// Bump when the algorithm changes so stored results are recomputed.
-    public static let version = 5
+    public static let version = 6
     static let sampleRate = 22050.0
     /// The tempo comes from this much of the middle, which avoids sparse intros and fade-outs.
     private static let middle = 150.0
@@ -37,7 +38,7 @@ public enum AudioAnalyzer {
         let tempo = (spare == 0 ? whole : leveled(Array(samples[spare / 2..<samples.count - (spare - spare / 2)])))
             .flatMap { TempoDetector.detect($0, sampleRate: sampleRate, sections: found.main?.bpm) }
         let sections = found.counted(like: tempo?.bpm)
-        return AudioAnalysis(bpm: tempo?.bpm, bpmConfidence: tempo?.confidence ?? 0, key: key?.key, keyConfidence: key?.confidence ?? 0,
+        return AudioAnalysis(bpm: tempo?.bpm, bpmConfidence: tempo?.confidence ?? 0, key: key?.key, keyConfidence: key?.confidence ?? 0, secondKey: key?.second,
                              opening: sections.opening, ending: sections.ending)
     }
 

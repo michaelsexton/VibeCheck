@@ -46,6 +46,15 @@ func detectsTempo(bpm: Double) throws {
     #expect(major.key?.name == "D major")
     let minor = try AudioAnalyzer.analyze(samples: song(bpm: 120, chords: [[57, 60, 64], [62, 65, 69], [64, 67, 71], [57, 60, 64]]))
     #expect(minor.key?.name == "A minor")
+    for found in [major, minor] {
+        let second = try #require(found.secondKey)
+        #expect(second.key != found.key && second.chance > 0 && second.chance <= 0.5)
+    }
+    // Of three that are possible, the chance is out of the first two.
+    var scores = [Double](repeating: -20, count: 24)
+    (scores[23], scores[16], scores[0]) = (log(0.45), log(0.30), log(0.25))
+    let close = KeyDetector.result(scores)
+    #expect(close.key.name == "B minor" && close.second.key.name == "E minor" && abs(close.second.chance - 0.4) < 1e-6 && abs(close.confidence - 0.45) < 1e-6)
 }
 
 @Test func findsWhereTempoAndKeyChange() throws {
@@ -73,6 +82,7 @@ func detectsTempo(bpm: Double) throws {
     let analysis = try AudioAnalyzer.analyze(samples: slow + fast)
     #expect(analysis.opening == both.opening && analysis.ending == both.ending)
     #expect(both.opening?.key?.name == "A minor" && both.ending?.key?.name == "D major")
+    #expect(both.opening?.second == both.keys[0].second && both.ending?.second != nil && both.ending?.second?.key != both.ending?.key)
     #expect(both.opening?.bpm?.rounded() == 120 && both.ending?.bpm?.rounded() == 132)
     let steady = try SectionFinder.find(in: slow)
     #expect(steady.opening == nil && steady.ending == nil)
@@ -562,6 +572,57 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     #expect(swap(start1, pick.id, [pick]) == nil && swap(start1, "a", few) == nil)
 }
 
+@Test func saferKeys() throws {
+    func key(_ name: String) -> MusicalKey { MusicalKey(parsing: name)! }
+    func song(_ name: String, _ first: String, or second: String? = nil, _ chance: Double = 0.4, bpm: Double = 100, genre: String = "House") -> Track {
+        var song = track(name, bpm: bpm, key: first)
+        (song.artist, song.duration, song.genre) = (name, 200, genre)
+        song.secondKey = second.map { SecondKey(key: key($0), chance: chance) }
+        return song
+    }
+    func doubt(_ second: String, _ chance: Double) -> KeyDoubt { KeyDoubt(second: key(second), chance: chance) }
+    // 10A that may be 9A: still fits 10A, but not 11A.
+    #expect(KeyDoubt.risk(key("10A"), doubt("9A", 0.4), key("10A"), .none) == 0)
+    #expect(abs(KeyDoubt.risk(key("10A"), doubt("9A", 0.4), key("11A"), .none) - 0.4) < 1e-9)
+    #expect(abs(KeyDoubt.risk(key("11A"), .none, key("10A"), doubt("9A", 0.4)) - 0.4) < 1e-9)
+    // Both may be off: 8A clashes with 11A, but the other three pairs mix.
+    #expect(abs(KeyDoubt.risk(key("10A"), doubt("8A", 0.4), key("11A"), doubt("9A", 0.5)) - 0.4 * 0.5) < 1e-9)
+    #expect(KeyDoubt.risk(key("8A"), .none, key("9A"), .none) == 0 && abs(KeyDoubt.risk(key("8A"), .unknown, key("9A"), .none) - 0.1) < 1e-9)
+
+    // Tags aren't doubted, a song done by an earlier version is unknown, and an end in another key has a doubt of its own.
+    var metro = song("metro", "10A", or: "9A")
+    #expect(metro.keyDoubt(at: nil, preferTags: true) == doubt("9A", 0.4) && song("old", "10A").keyDoubt(at: nil, preferTags: true) == .unknown)
+    let ending = SongEdge(bpm: nil, key: key("3A"), second: SecondKey(key: key("4A"), chance: 0.1))
+    #expect(metro.keyDoubt(at: ending, preferTags: true) == doubt("4A", 0.1) && metro.keyDoubt(at: SongEdge(bpm: 90, key: nil), preferTags: true) == doubt("9A", 0.4))
+    #expect(metro.keyDoubt(at: SongEdge(bpm: nil, key: key("3A")), preferTags: true) == .unknown)
+    metro.taggedKey = key("9A")
+    #expect(metro.keyDoubt(at: nil, preferTags: true) == .none && metro.keyDoubt(at: nil, preferTags: false) == doubt("9A", 0.4))
+    #expect(try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(metro)).secondKey == metro.secondKey)
+
+    func mix(_ own: [Track], _ library: [Track]) -> VibeMix {
+        VibeMix(own: own, library: library, vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)
+    }
+    // Of two that are equally close, the safer one comes first, although the other is in the same key and tempo.
+    let start = song("start", "10A", or: "9A", 0.01), risky = song("risky", "10A", or: "3A", 0.45), safe = song("safe", "11A", or: "10A", 0.45, bpm: 102)
+    #expect(mix([start], [risky, safe]).next.map(\.id) == ["safe", "risky"])
+    // Nothing mixes after a song that slows down this much, which leaves both for before it.
+    var slowing = start
+    slowing.ending = SongEdge(bpm: 70, key: nil)
+    #expect(mix([slowing], [risky, safe]).previous.map(\.id) == ["safe", "risky"])
+    // It doesn't make up for another genre.
+    let metal = song("metal", "10A", or: "10B", 0.01, genre: "Metal")
+    #expect(mix([start], [metal, risky]).next.map(\.id) == ["risky", "metal"])
+    // A gap is filled by the one that's safe with both its neighbors, and swapping it leads to the other.
+    var begin = start, end = song("end", "10A", or: "9A", 0.01, bpm: 111)
+    // They start and end far from the others, so that those aren't suggested before or after them.
+    (begin.opening, end.ending) = (SongEdge(bpm: 140, key: nil), SongEdge(bpm: 70, key: nil))
+    let fits = song("fits", "10A", or: "10B", 0.45, bpm: 105.4), clashes = song("clashes", "10A", or: "3A", 0.45, bpm: 105.4)
+    let filled = mix([begin, end], [clashes, fits])
+    #expect(filled.songs.map(\.id) == ["start", "fits", "end"])
+    let swapped = filled.swapping("fits", library: [clashes, fits], skipping: [], vibes: VibeIndex(), songsByArtist: { _ in [] }, preferTags: true, includeHalfAndDouble: false)
+    #expect(swapped?.mix.songs.map(\.id) == ["start", "clashes", "end"])
+}
+
 @Test func setDrafts() {
     var library: [Track] = [], vectors = VibeVectors()
     for bpm in stride(from: 90.0, through: 130, by: 2) {
@@ -884,9 +945,10 @@ private func track(_ path: String, bpm: Double?, key: String?) -> Track {
     var edited = track("done", bpm: nil, key: nil), old = songs[6]
     old.instruments = [.saxophone]
     old.ending = SongEdge(bpm: 90, key: nil)
+    old.secondKey = SecondKey(key: songs[6].detectedKey!, chance: 0.3)
     edited.keepHistory(from: old)
     #expect(edited.instruments == [.saxophone] && edited.instrumentsVersion == 0 && edited.needsInstruments)
-    #expect(edited.ending?.bpm == 90 && edited.lastPlayed == songs[6].lastPlayed && edited.detectedBPM == 100 && edited.detectedKey == songs[6].detectedKey)
+    #expect(edited.secondKey == old.secondKey && edited.ending?.bpm == 90 && edited.lastPlayed == songs[6].lastPlayed && edited.detectedBPM == 100 && edited.detectedKey == songs[6].detectedKey)
     #expect(edited.vibeVersion == 0 && edited.needsVibe && edited.analysisVersion == 0 && edited.needsAnalysis)
 }
 

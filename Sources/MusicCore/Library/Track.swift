@@ -22,6 +22,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
     public var bpmConfidence: Double?
     public var detectedKey: MusicalKey?
     public var keyConfidence: Double?
+    public var secondKey: SecondKey?
     /// What the song starts and ends with, where its tempo or key changes on the way.
     public var opening: SongEdge?, ending: SongEdge?
     /// The analyzer version that last processed this file, 0 if the file has changed since, or nil if still pending.
@@ -90,6 +91,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
         bpmConfidence = old.bpmConfidence
         detectedKey = old.detectedKey
         keyConfidence = old.keyConfidence
+        secondKey = old.secondKey
         opening = old.opening
         ending = old.ending
         analysisVersion = old.analysisVersion.map { _ in 0 }
@@ -142,6 +144,7 @@ public struct Track: Identifiable, Codable, Hashable, Sendable {
             bpmConfidence = analysis.bpmConfidence
             detectedKey = analysis.key
             keyConfidence = analysis.keyConfidence
+            secondKey = analysis.secondKey
             opening = analysis.opening
             ending = analysis.ending
             analysisError = nil

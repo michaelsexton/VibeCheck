@@ -1,5 +1,12 @@
 import Foundation
 
+/// The next most likely key of a song.
+public struct SecondKey: Hashable, Sendable, Codable {
+    public let key: MusicalKey
+    /// How likely it is to be this one, if it's either this or the first: up to a half.
+    public let chance: Double
+}
+
 /// A major or minor key. `rawValue` 0–11 are C…B major, 12–23 are C…B minor.
 public struct MusicalKey: RawRepresentable, Hashable, Sendable, Codable {
     public let rawValue: Int
