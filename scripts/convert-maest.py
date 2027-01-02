@@ -5,6 +5,9 @@ get-models.sh downloads the model, sets up Python and runs this. To run it yours
     scripts/get-models.sh --keep
     build/models/venv/bin/python scripts/convert-maest.py build/models/maest Models
 
+Add --onnx to make only MAEST.onnx, for other systems; see onnx_export.py. Give it a folder other than Models, whose
+contents all go into the Mac app.
+
 build/models/maest holds config.json and model.safetensors of huggingface.co/mtg-upf/discogs-maest-30s-pw-129e-519l.
 Its makers, the Music Technology Group in Barcelona, license their models for non-commercial use (CC BY-NC-SA 4.0).
 """
@@ -46,13 +49,29 @@ class Styles(torch.nn.Module):
         return torch.sigmoid(self.model(input_values=(mel - MEAN) / (STD * 2)).logits)
 
 
-def main(source, out):
+def main(source, out, to_onnx=False):
     out.mkdir(parents=True, exist_ok=True)
     model = ASTForAudioClassification.from_pretrained(source, attn_implementation="eager", use_safetensors=True).eval()
-    names = [model.config.id2label[i] for i in range(model.config.num_labels)]
-    (out / "styles.json").write_text(json.dumps(names, ensure_ascii=False, indent=0))
+    if not to_onnx:
+        names = [model.config.id2label[i] for i in range(model.config.num_labels)]
+        (out / "styles.json").write_text(json.dumps(names, ensure_ascii=False, indent=0))
     styles = Styles(model).eval()
     noise = np.random.default_rng(0).normal(0, 0.1, SAMPLES).astype("float32")
+    t = np.arange(SAMPLES) / 16_000
+    chord = (sum(np.sin(2 * np.pi * f * t) for f in (110, 220, 277, 330)) * 0.2).astype("float32")
+
+    def compare(format, predict):
+        with torch.no_grad():
+            for name, sound in (("noise", noise), ("a bare chord", chord)):
+                wanted = styles(torch.tensor(sound)[None])[0].numpy()
+                print(f"{format}'s largest difference on {name}:", float(np.abs(predict(sound) - wanted).max()))
+
+    if to_onnx:
+        from onnx_export import export
+        compare("ONNX", export(styles, noise, "styles", out / "MAEST.onnx",
+                               "MAEST (discogs-maest-30s-pw-129e-519l) by the Music Technology Group, CC BY-NC-SA 4.0, converted to ONNX."))
+        return
+
     with torch.no_grad():
         traced = torch.jit.trace(styles, torch.tensor(noise)[None], check_trace=False)
 
@@ -68,16 +87,11 @@ def main(source, out):
     converted.short_description = "MAEST (discogs-maest-30s-pw-129e-519l) by the Music Technology Group, CC BY-NC-SA 4.0, converted to Core ML."
     package, compiled = out / "MAEST.mlpackage", out / "MAEST.mlmodelc"
     converted.save(str(package))
-    t = np.arange(SAMPLES) / 16_000
-    chord = (sum(np.sin(2 * np.pi * f * t) for f in (110, 220, 277, 330)) * 0.2).astype("float32")
-    with torch.no_grad():
-        for name, sound in (("noise", noise), ("a bare chord", chord)):
-            wanted = styles(torch.tensor(sound)[None])[0].numpy()
-            print(f"Core ML's largest difference on {name}:", float(np.abs(converted.predict({"audio": sound[None]})["styles"][0] - wanted).max()))
+    compare("Core ML", lambda sound: converted.predict({"audio": sound[None]})["styles"][0])
     shutil.rmtree(compiled, ignore_errors=True)
     ct.models.utils.compile_model(str(package), str(compiled))
     shutil.rmtree(package)
     print("wrote", compiled, "and styles.json")
 
 
-main(Path(sys.argv[1]), Path(sys.argv[2]))
+main(Path(sys.argv[1]), Path(sys.argv[2]), "--onnx" in sys.argv)

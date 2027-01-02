@@ -6,6 +6,8 @@ get-models.sh downloads the model, sets up Python and runs this. To run it yours
     build/models/venv/bin/python scripts/convert-clap.py build/models/clap Models
 
 Add --only-scales after changing SCALES: the model stays as it is, and no song has to be listened to again.
+Add --onnx to make only CLAP.onnx, for other systems; see onnx_export.py. Give it a folder other than Models, whose
+contents all go into the Mac app.
 
 build/models/clap holds the files of huggingface.co/laion/larger_clap_music_and_speech.
 Its sibling larger_clap_music looks right but was published untrained: don't use it.
@@ -100,12 +102,13 @@ def write_scales(clap, processor, out):
     print("wrote", out / "scales.json")
 
 
-def main(source, out, only_scales=False):
+def main(source, out, only_scales=False, to_onnx=False):
     out.mkdir(parents=True, exist_ok=True)
     processor = ClapProcessor.from_pretrained(source)
     clap = ClapModel.from_pretrained(source, attn_implementation="eager").eval()
 
-    write_scales(clap, processor, out)
+    if not to_onnx:
+        write_scales(clap, processor, out)
     if only_scales:
         return
     noise = np.random.default_rng(0).normal(0, 0.1, SAMPLES).astype("float32")
@@ -119,6 +122,23 @@ def main(source, out, only_scales=False):
     with torch.no_grad():
         traced = torch.jit.trace(listener, torch.tensor(noise)[None], check_trace=False)
         print("rewritten model agrees with the original:", float(traced(torch.tensor(noise)[None])[0].numpy() @ expected))
+
+    # Also try a sound with almost nothing in the upper frequencies, which is the hard case.
+    # It is rounded to 16 bits like a real recording; perfect silence there is not realistic.
+    t = np.arange(SAMPLES) / 48_000
+    chord = sum(np.sin(2 * np.pi * f * t) for f in (110, 220, 277, 330)) * 0.2
+    chord = (np.round((chord + np.random.default_rng(1).uniform(-1, 1, SAMPLES) / 65536) * 32767) / 32767).astype("float32")
+
+    def compare(format, predict):
+        with torch.no_grad():
+            for name, sound in (("noise", noise), ("a bare chord", chord)):
+                print(f"{format} agrees on {name}:", float(predict(sound) @ listener(torch.tensor(sound)[None])[0].numpy()))
+
+    if to_onnx:
+        from onnx_export import export
+        compare("ONNX", export(listener, noise, "vector", out / "CLAP.onnx",
+                               "Audio half of LAION's larger_clap_music_and_speech (Apache 2.0), converted to ONNX."))
+        return
 
     # The steps up to and including the logarithm span too wide a range for half precision:
     # near-silent frequencies would round to zero, and their logarithm to minus infinity.
@@ -134,19 +154,11 @@ def main(source, out, only_scales=False):
     model.short_description = "Audio half of LAION's larger_clap_music_and_speech (Apache 2.0), converted to Core ML."
     package, compiled = out / "CLAP.mlpackage", out / "CLAP.mlmodelc"
     model.save(str(package))
-    # Also try a sound with almost nothing in the upper frequencies, which is the hard case.
-    # It is rounded to 16 bits like a real recording; perfect silence there is not realistic.
-    t = np.arange(SAMPLES) / 48_000
-    chord = sum(np.sin(2 * np.pi * f * t) for f in (110, 220, 277, 330)) * 0.2
-    chord = (np.round((chord + np.random.default_rng(1).uniform(-1, 1, SAMPLES) / 65536) * 32767) / 32767).astype("float32")
-    with torch.no_grad():
-        for name, sound in (("noise", noise), ("a bare chord", chord)):
-            wanted = listener(torch.tensor(sound)[None])[0].numpy()
-            print(f"Core ML agrees on {name}:", float(model.predict({"audio": sound[None]})["vector"][0] @ wanted))
+    compare("Core ML", lambda sound: model.predict({"audio": sound[None]})["vector"][0])
     shutil.rmtree(compiled, ignore_errors=True)
     ct.models.utils.compile_model(str(package), str(compiled))
     shutil.rmtree(package)
     print("wrote", compiled)
 
 
-main(Path(sys.argv[1]), Path(sys.argv[2]), "--only-scales" in sys.argv)
+main(Path(sys.argv[1]), Path(sys.argv[2]), "--only-scales" in sys.argv, "--onnx" in sys.argv)

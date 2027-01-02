@@ -290,6 +290,18 @@ tags. Songs it isn't sure about get no suggestion. `GenreGuess` places its style
 The model (170 MB) is not in version control; `scripts/get-models.sh` makes it. The Music Technology Group in Barcelona
 licenses its models for non-commercial use only (CC BY-NC-SA 4.0), so leave it out of any copy you sell.
 
+## Models for other systems
+
+The conversion scripts can also save both models as ONNX, which runs without Core ML: 290 MB for CLAP and 350 MB for MAEST, in full
+precision. The app doesn't use these. Keep them out of `Models`, since all of that goes into the Mac app.
+
+    uv pip install --python build/models/venv/bin/python onnx==1.24.0 onnxruntime==1.32.0
+    build/models/venv/bin/python scripts/convert-clap.py build/models/clap build/onnx --onnx
+    build/models/venv/bin/python scripts/convert-maest.py build/models/maest build/onnx --onnx
+
+`build/models` comes from `scripts/get-models.sh --keep`, which only makes it while a model is missing from `Models`. On 65 songs and loops,
+ONNX and Core ML gave the same suggested genres, vibe words and closest songs, and vectors with a similarity of at least 0.9999.
+
 ## Large libraries
 
 Tested with 100,000 files. Grouping, sorting, searching and matching run off the main thread
