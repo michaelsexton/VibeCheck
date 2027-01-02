@@ -295,12 +295,14 @@ licenses its models for non-commercial use only (CC BY-NC-SA 4.0), so leave it o
 The conversion scripts can also save both models as ONNX, which runs without Core ML: 290 MB for CLAP and 350 MB for MAEST, in full
 precision. The app doesn't use these. Keep them out of `Models`, since all of that goes into the Mac app.
 
-    uv pip install --python build/models/venv/bin/python onnx==1.24.0 onnxruntime==1.32.0
-    build/models/venv/bin/python scripts/convert-clap.py build/models/clap build/onnx --onnx
-    build/models/venv/bin/python scripts/convert-maest.py build/models/maest build/onnx --onnx
+    scripts/get-models.sh --onnx
 
-`build/models` comes from `scripts/get-models.sh --keep`, which only makes it while a model is missing from `Models`. On 65 songs and loops,
-ONNX and Core ML gave the same suggested genres, vibe words and closest songs, and vectors with a similarity of at least 0.9999.
+On 65 songs and loops, ONNX and Core ML gave the same suggested genres, vibe words and closest songs, and vectors with a similarity
+of at least 0.9999.
+
+`.github/workflows/windows.yml` runs them on Windows, on Intel/AMD and Arm, with generated sounds, and compares the results with
+the original models. It also tries to build `MusicCore` there, which can't work until Windows has its own providers in
+`Platform`; the errors are listed in the run's summary.
 
 ## Large libraries
 

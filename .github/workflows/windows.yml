@@ -1,0 +1,123 @@
+# Runs the ONNX models on Windows and tries to build the Swift core there.
+# Everything here is public, so it only uses generated sounds.
+name: Windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/windows.yml
+      - Package.swift
+      - Sources/MusicCore/**
+      - scripts/get-models.sh
+      - scripts/convert-*.py
+      - scripts/onnx_export.py
+      - scripts/check-onnx.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  convert:
+    name: Make the ONNX models
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The models are only made again when something that makes them changes.
+      - id: key
+        run: echo "key=onnx-${{ hashFiles('scripts/get-models.sh', 'scripts/convert-*.py', 'scripts/onnx_export.py') }}" >> "$GITHUB_OUTPUT"
+      # A cache rather than an artifact: anyone could download an artifact, and MAEST is for non-commercial use only.
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/onnx
+          key: ${{ steps.key.outputs.key }}
+          enableCrossOsArchive: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: scripts/get-models.sh --onnx
+
+  models:
+    name: Models on ${{ matrix.name }}
+    needs: convert
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Intel/AMD, runner: windows-2025, architecture: x64 }
+          - { name: Arm, runner: windows-11-arm, architecture: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/onnx
+          key: ${{ needs.convert.outputs.key }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.architecture }}
+      - run: python -m pip install --disable-pip-version-check --only-binary onnxruntime,numpy onnxruntime==1.32.0 "numpy<2.4"
+      - run: python scripts/check-onnx.py build/onnx
+
+  core:
+    name: Swift core on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Visual Studio 2022, which is what swift.org says to use. The Arm machines only come with 2026.
+          - { name: Intel/AMD, runner: windows-2022, architecture: amd64 }
+          - { name: Arm, runner: windows-11-arm, architecture: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          build_arch: ${{ matrix.architecture }}
+      # Fails if Swift itself doesn't work here, so that isn't mistaken for a problem in MusicCore.
+      - name: Check that Swift works
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP hello
+          New-Item -ItemType Directory $folder | Out-Null
+          Set-Content (Join-Path $folder main.swift) 'import Foundation; print("Swift works:", Date())'
+          swiftc (Join-Path $folder main.swift) -o (Join-Path $folder hello.exe)
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & (Join-Path $folder hello.exe)
+      # Expected to fail until Platform.swift has providers for Windows, so a failure is a warning.
+      # Once it builds, make it an ordinary step: swift build --target MusicCore
+      - name: Try to build MusicCore
+        run: |
+          swift build --target MusicCore 2>&1 | ForEach-Object { "$_" } | Tee-Object build.log
+          $failed = $LASTEXITCODE -ne 0
+          $lines = @("### MusicCore on Windows, ${{ matrix.name }}", "")
+          if ($failed) {
+            $errors = @(Select-String -Path build.log -Pattern 'error: (.*)$' |
+              ForEach-Object { $_.Matches[0].Groups[1].Value } | Group-Object | Sort-Object Count -Descending)
+            $lines += "Doesn't build yet. What the compiler said, and how often:", ""
+            $lines += $errors | ForEach-Object { "- $($_.Count) x ``$($_.Name)``" }
+            if (!$errors) { $lines += "No error was recognized; see the log of this step." }
+            Write-Output "::warning::MusicCore doesn't build on Windows (${{ matrix.name }}) yet; the errors are in the summary"
+          } else {
+            $lines += "It builds. This step can now be made to fail when it doesn't."
+          }
+          $lines | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          exit 0

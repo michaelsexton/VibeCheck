@@ -3,6 +3,7 @@
 #
 #   scripts/get-models.sh           makes whichever of the two is missing
 #   scripts/get-models.sh --keep    also keeps build/models: the originals and the Python that converts them
+#   scripts/get-models.sh --onnx    makes them as ONNX instead, for other systems, into build/onnx
 #
 # Needs an Apple silicon Mac, the Command Line Tools and about 5 GB free while it runs. build-app.sh runs it when a model is missing.
 # MAEST is licensed for non-commercial use only (CC BY-NC-SA 4.0).
@@ -10,11 +11,14 @@ set -e
 cd "$(dirname "$0")/.."
 
 keep=
-case "${1-}" in
-    "") ;;
-    --keep) keep=1 ;;
-    *) echo "usage: scripts/get-models.sh [--keep]" >&2; exit 2 ;;
-esac
+onnx=
+for option; do
+    case "$option" in
+        --keep) keep=1 ;;
+        --onnx) onnx=1 ;;
+        *) echo "usage: scripts/get-models.sh [--keep] [--onnx]" >&2; exit 2 ;;
+    esac
+done
 
 work=build/models
 python=$work/venv/bin/python
@@ -42,7 +46,8 @@ fetch() {
 matches() { [ -f "$1" ] && [ "$(shasum -a 256 "$1" | cut -d ' ' -f 1)" = "$2" ]; }
 
 set_up_python() {
-    [ -f "$work/venv/ready" ] && return
+    ready=$work/venv/ready${onnx:+-onnx}
+    [ -f "$ready" ] && return
     echo "Setting up Python for the conversion"
     if command -v uv >/dev/null; then
         uv=uv
@@ -55,10 +60,17 @@ set_up_python() {
     fi
     rm -rf "$work/venv"
     "$uv" venv --quiet --python 3.12 "$work/venv"
+    extra=
+    [ -z "$onnx" ] || extra="onnx==1.24.0 onnxruntime==1.32.0"
     # The date keeps what these packages depend on from changing as well.
     "$uv" pip install --python "$python" --exclude-newer 2026-12-30 \
-        torch==2.7.0 transformers==5.27.1 coremltools==9.0 "numpy<2.4"
-    touch "$work/venv/ready"
+        torch==2.7.0 transformers==5.27.1 coremltools==9.0 "numpy<2.4" $extra
+    touch "$work/venv/ready" "$ready"
+}
+
+# made <name>
+made() {
+    if [ -n "$onnx" ]; then [ -f "build/onnx/$1.onnx" ] && [ -f "build/onnx/$1.npz" ]; else [ -d "Models/$1.mlmodelc" ]; fi
 }
 
 # convert <name> <script> <folder>
@@ -66,6 +78,11 @@ set_up_python() {
 # and styles.json; those are in version control already, so they are left as they are.
 convert() {
     echo "Converting $1"
+    if [ -n "$onnx" ]; then
+        "$python" "$2" "$3" build/onnx --onnx
+        made "$1" || fail "converting $1 made no model"
+        return
+    fi
     rm -rf "$work/out"
     "$python" "$2" "$3" "$work/out"
     [ -d "$work/out/$1.mlmodelc" ] || fail "converting $1 made no model"
@@ -73,13 +90,15 @@ convert() {
     echo "Made Models/$1.mlmodelc"
 }
 
-if [ -d Models/CLAP.mlmodelc ] && [ -d Models/MAEST.mlmodelc ]; then
-    echo "Models has CLAP and MAEST already; delete one to make it again"
+if made CLAP && made MAEST; then
+    folder=Models
+    [ -z "$onnx" ] || folder=build/onnx
+    echo "$folder has CLAP and MAEST already; delete one to make it again"
     exit
 fi
 [ "$(uname -m)" = arm64 ] || fail "converting the models needs an Apple silicon Mac"
 
-if [ ! -d Models/CLAP.mlmodelc ]; then
+if ! made CLAP; then
     repository=laion/larger_clap_music_and_speech
     commit=195c3a3e68faebb3e2088b9a79e79b43ddbda76b
     for file in config.json merges.txt preprocessor_config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.json; do
@@ -90,7 +109,7 @@ if [ ! -d Models/CLAP.mlmodelc ]; then
     convert CLAP scripts/convert-clap.py $work/clap
 fi
 
-if [ ! -d Models/MAEST.mlmodelc ]; then
+if ! made MAEST; then
     repository=mtg-upf/discogs-maest-30s-pw-129e-519l
     commit=6c35f32a350f74351870937d5ae0bae1d898d1df
     fetch $repository $commit config.json $work/maest
